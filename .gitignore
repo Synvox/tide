@@ -1,3 +1,11 @@
 .build/
 Tide.xcodeproj/
 .DS_Store
+DerivedData/
+*.zip
+*.png
+*.p12
+*.cer
+*.mobileprovision
+*.pem
+*.key
