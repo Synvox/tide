@@ -9,6 +9,12 @@ public struct PermissionSnapshot: Equatable, Sendable {
     public let speechGranted: Bool
     public let accessibilityGranted: Bool
 
+    public init(microphoneGranted: Bool, speechGranted: Bool, accessibilityGranted: Bool) {
+        self.microphoneGranted = microphoneGranted
+        self.speechGranted = speechGranted
+        self.accessibilityGranted = accessibilityGranted
+    }
+
     public var allGranted: Bool {
         microphoneGranted && speechGranted && accessibilityGranted
     }
@@ -29,7 +35,16 @@ public enum PermissionPane: String, Sendable {
 }
 
 @MainActor
-public final class PermissionsManager: ObservableObject {
+public protocol PermissionProviding: AnyObject {
+    var snapshot: PermissionSnapshot { get }
+    func refresh()
+    func requestMicrophoneIfNeeded() async -> Bool
+    func requestSpeechRecognitionIfNeeded() async -> Bool
+    func openSystemSettings(_ pane: PermissionPane)
+}
+
+@MainActor
+public final class PermissionsManager: ObservableObject, PermissionProviding {
     @Published public private(set) var snapshot: PermissionSnapshot
 
     public init() {

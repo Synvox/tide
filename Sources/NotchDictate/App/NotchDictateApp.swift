@@ -24,10 +24,12 @@ struct MenuBarContentView: View {
             .font(.headline)
         Text("Engine: \(coordinator.engineDisplayName)")
             .font(.caption)
+        Text("Hold \(coordinator.selectedHotkey.shortBadge) or double-tap for hands-free")
+            .font(.caption)
 
         Divider()
 
-        Menu("Push-to-Talk Hotkey: \(coordinator.selectedHotkey.shortBadge)") {
+        Menu("Hotkey: \(coordinator.selectedHotkey.shortBadge)") {
             ForEach(HotkeyOption.allCases) { option in
                 Button {
                     coordinator.selectedHotkey = option
@@ -70,6 +72,7 @@ struct MenuBarContentView: View {
         Divider()
 
         Button("Quit NotchDictate") {
+            coordinator.cancelDictation()
             NSApplication.shared.terminate(nil)
         }
         .keyboardShortcut("q")

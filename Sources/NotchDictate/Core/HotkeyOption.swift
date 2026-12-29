@@ -64,41 +64,161 @@ public enum HotkeyOption: String, CaseIterable, Identifiable, Codable, Sendable 
 
 public enum PushToTalkAction: Equatable, Sendable {
     case startRecording
-    case stopRecording
+    case awaitSecondTap
+    case lockHandsFree
+    case stopAndPaste
+    case cancelRecording
     case ignore
 }
 
+/// Pure state machine supporting both hold-to-talk and double-tap hands-free lock.
 public struct PushToTalkStateMachine: Sendable {
-    public private(set) var isPressed: Bool = false
-    public var hotkey: HotkeyOption
+    public static let defaultShortTapThreshold: TimeInterval = 0.25
+    public static let defaultDoubleTapWindow: TimeInterval = 0.35
 
-    public init(hotkey: HotkeyOption = .rightOption) {
-        self.hotkey = hotkey
+    public enum State: Equatable, Sendable {
+        case idle
+        case holding(pressTime: TimeInterval)
+        case awaitingSecondTap(releaseTime: TimeInterval)
+        case handsFreeLocked(awaitingLockKeyRelease: Bool)
+        case finishingHandsFree
     }
 
-    public mutating func handleFlagsChanged(keyCode: UInt16, flags: CGEventFlags) -> PushToTalkAction {
+    public private(set) var state: State = .idle
+    public var hotkey: HotkeyOption
+    public var shortTapThreshold: TimeInterval
+    public var doubleTapWindow: TimeInterval
+
+    public var isPressed: Bool {
+        switch state {
+        case .holding, .finishingHandsFree:
+            return true
+        case .handsFreeLocked(let awaiting):
+            return awaiting
+        case .idle, .awaitingSecondTap:
+            return false
+        }
+    }
+
+    public var isActive: Bool {
+        switch state {
+        case .holding, .awaitingSecondTap, .handsFreeLocked:
+            return true
+        case .idle, .finishingHandsFree:
+            return false
+        }
+    }
+
+    public var isHandsFreeLocked: Bool {
+        if case .handsFreeLocked = state { return true }
+        return false
+    }
+
+    public init(
+        hotkey: HotkeyOption = .rightOption,
+        shortTapThreshold: TimeInterval = PushToTalkStateMachine.defaultShortTapThreshold,
+        doubleTapWindow: TimeInterval = PushToTalkStateMachine.defaultDoubleTapWindow
+    ) {
+        self.hotkey = hotkey
+        self.shortTapThreshold = shortTapThreshold
+        self.doubleTapWindow = doubleTapWindow
+    }
+
+    public mutating func handleFlagsChanged(
+        keyCode: UInt16,
+        flags: CGEventFlags,
+        now: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> PushToTalkAction {
         let flagActive = flags.contains(hotkey.requiredFlag)
         let otherDisallowed = !flags.intersection(hotkey.disallowedOtherFlags).isEmpty
+        let isTargetKey = hotkey.keyCodes.contains(keyCode)
 
-        if isPressed {
-            if !flagActive || otherDisallowed {
-                isPressed = false
-                return .stopRecording
-            }
-            return .ignore
-        } else {
-            guard hotkey.keyCodes.contains(keyCode) else {
+        switch state {
+        case .idle:
+            guard isTargetKey, flagActive, !otherDisallowed else {
                 return .ignore
             }
-            if flagActive && !otherDisallowed {
-                isPressed = true
-                return .startRecording
+            state = .holding(pressTime: now)
+            return .startRecording
+
+        case .holding(let pressTime):
+            let heldDuration = now - pressTime
+            if otherDisallowed {
+                state = .idle
+                return heldDuration < shortTapThreshold ? .cancelRecording : .stopAndPaste
+            }
+            if !flagActive {
+                if heldDuration < shortTapThreshold {
+                    state = .awaitingSecondTap(releaseTime: now)
+                    return .awaitSecondTap
+                } else {
+                    state = .idle
+                    return .stopAndPaste
+                }
+            }
+            return .ignore
+
+        case .awaitingSecondTap(let releaseTime):
+            if now - releaseTime > doubleTapWindow {
+                state = .idle
+                return .cancelRecording
+            }
+            if otherDisallowed {
+                state = .idle
+                return .cancelRecording
+            }
+            if isTargetKey && flagActive {
+                state = .handsFreeLocked(awaitingLockKeyRelease: true)
+                return .lockHandsFree
+            }
+            return .ignore
+
+        case .handsFreeLocked(let awaitingLockKeyRelease):
+            if awaitingLockKeyRelease {
+                if !flagActive {
+                    state = .handsFreeLocked(awaitingLockKeyRelease: false)
+                }
+                return .ignore
+            } else {
+                if isTargetKey && flagActive && !otherDisallowed {
+                    state = .finishingHandsFree
+                    return .stopAndPaste
+                }
+                return .ignore
+            }
+
+        case .finishingHandsFree:
+            if !flagActive {
+                state = .idle
             }
             return .ignore
         }
     }
 
+    public mutating func handleDoubleTapTimeout(
+        now: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> PushToTalkAction {
+        guard case .awaitingSecondTap(let releaseTime) = state else {
+            return .ignore
+        }
+        if now - releaseTime >= doubleTapWindow {
+            state = .idle
+            return .cancelRecording
+        }
+        return .ignore
+    }
+
+    public mutating func handleEscape() -> PushToTalkAction {
+        switch state {
+        case .holding, .awaitingSecondTap, .handsFreeLocked:
+            state = .idle
+            return .cancelRecording
+        case .idle, .finishingHandsFree:
+            return .ignore
+        }
+    }
+
     public mutating func reset() {
-        isPressed = false
+        state = .idle
     }
 }

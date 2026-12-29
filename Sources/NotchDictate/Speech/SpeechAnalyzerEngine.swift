@@ -3,15 +3,17 @@ import Foundation
 import Speech
 
 @available(macOS 26.0, *)
-public final class SpeechAnalyzerEngine: SpeechEngine {
-    public let displayName = "Apple SpeechAnalyzer (On-Device)"
-    public let isOnDevice = true
+public actor SpeechAnalyzerEngine: SpeechEngine {
+    public nonisolated let displayName = "Apple SpeechAnalyzer (On-Device)"
+    public nonisolated let isOnDevice = true
 
     private var audioEngine: AVAudioEngine?
+    private var hasInstalledTap = false
     private var analyzer: SpeechAnalyzer?
     private var transcriber: SpeechTranscriber?
     private var inputContinuation: AsyncStream<AnalyzerInput>.Continuation?
     private var resultsTask: Task<String, Error>?
+    private var activeToken: UUID?
     private var isRunning = false
 
     public init() {}
@@ -22,9 +24,14 @@ public final class SpeechAnalyzerEngine: SpeechEngine {
         onStatus: @escaping @Sendable (SpeechEngineStatus) -> Void
     ) async throws {
         guard !isRunning else { throw SpeechEngineError.alreadyRunning }
+
+        let token = UUID()
         isRunning = true
+        activeToken = token
+        onStatus(.starting)
 
         do {
+            // Non-audio setup first (locale & on-device model assets) so we never touch the mic if cancelled early.
             let preferredLocale = Locale.current
             let resolvedLocale: Locale
             if let supported = await SpeechTranscriber.supportedLocale(equivalentTo: preferredLocale) {
@@ -34,6 +41,7 @@ public final class SpeechAnalyzerEngine: SpeechEngine {
             } else {
                 throw SpeechEngineError.localeUnsupported(preferredLocale.identifier)
             }
+            try ensureActive(token)
 
             let transcriber = SpeechTranscriber(
                 locale: resolvedLocale,
@@ -42,8 +50,9 @@ public final class SpeechAnalyzerEngine: SpeechEngine {
                 attributeOptions: []
             )
 
-            // Ensure on-device model assets are installed
             let assetStatus = await AssetInventory.status(forModules: [transcriber])
+            try ensureActive(token)
+
             switch assetStatus {
             case .installed:
                 break
@@ -52,13 +61,16 @@ public final class SpeechAnalyzerEngine: SpeechEngine {
                 if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
                     try await request.downloadAndInstall()
                 }
+                try ensureActive(token)
             case .unsupported:
                 throw SpeechEngineError.localeUnsupported(resolvedLocale.identifier)
             @unknown default:
                 break
             }
 
+            // Create audio engine only when ready to capture; store immediately so cancel() can always tear it down.
             let engine = AVAudioEngine()
+            self.audioEngine = engine
             let inputNode = engine.inputNode
             let hardwareFormat = inputNode.outputFormat(forBus: 0)
             guard hardwareFormat.channelCount > 0, hardwareFormat.sampleRate > 0 else {
@@ -69,6 +81,7 @@ public final class SpeechAnalyzerEngine: SpeechEngine {
                 compatibleWith: [transcriber],
                 considering: hardwareFormat
             ) ?? hardwareFormat
+            try ensureActive(token)
 
             let converter: AVAudioConverter? = (hardwareFormat == targetFormat)
                 ? nil
@@ -78,19 +91,36 @@ public final class SpeechAnalyzerEngine: SpeechEngine {
                 throw SpeechEngineError.audioConversionFailed
             }
 
+            // Buffer incoming audio right away so opening words are preserved while the analyzer spins up.
             var continuationRef: AsyncStream<AnalyzerInput>.Continuation?
-            let inputStream = AsyncStream<AnalyzerInput>(bufferingPolicy: .bufferingNewest(64)) { continuation in
+            let inputStream = AsyncStream<AnalyzerInput>(bufferingPolicy: .bufferingNewest(256)) { continuation in
                 continuationRef = continuation
             }
 
-            let analyzer = SpeechAnalyzer(modules: [transcriber])
-
-            self.audioEngine = engine
-            self.analyzer = analyzer
             self.transcriber = transcriber
             self.inputContinuation = continuationRef
 
-            // Consume streaming results concurrently
+            inputNode.installTap(onBus: 0, bufferSize: 1024, format: hardwareFormat) { buffer, _ in
+                let level = AudioLevelSmoother.normalizedLevel(from: buffer)
+                onAudioLevel(level)
+
+                if let converter = converter {
+                    if let converted = Self.convert(buffer: buffer, using: converter, to: targetFormat) {
+                        continuationRef?.yield(AnalyzerInput(buffer: converted))
+                    }
+                } else {
+                    continuationRef?.yield(AnalyzerInput(buffer: buffer))
+                }
+            }
+            self.hasInstalledTap = true
+
+            engine.prepare()
+            try engine.start()
+            onStatus(.listening)
+
+            let analyzer = SpeechAnalyzer(modules: [transcriber])
+            self.analyzer = analyzer
+
             self.resultsTask = Task {
                 var assembler = TranscriptAssembler()
                 for try await result in transcriber.results {
@@ -107,32 +137,18 @@ public final class SpeechAnalyzerEngine: SpeechEngine {
             }
 
             try await analyzer.start(inputSequence: inputStream)
-
-            inputNode.installTap(onBus: 0, bufferSize: 1024, format: hardwareFormat) { buffer, _ in
-                let level = AudioLevelSmoother.normalizedLevel(from: buffer)
-                onAudioLevel(level)
-
-                if let converter = converter {
-                    if let converted = Self.convert(buffer: buffer, using: converter, to: targetFormat) {
-                        continuationRef?.yield(AnalyzerInput(buffer: converted))
-                    }
-                } else {
-                    continuationRef?.yield(AnalyzerInput(buffer: buffer))
-                }
-            }
-
-            engine.prepare()
-            try engine.start()
-            onStatus(.listening)
+            try ensureActive(token)
         } catch {
-            await cleanup()
+            await cleanup(expectedToken: token)
             throw error
         }
     }
 
     public func stop() async throws -> String {
         guard isRunning else { return "" }
+        let token = activeToken
 
+        // Release the microphone immediately before finalizing the transcript.
         stopAudioCapture()
         inputContinuation?.finish()
         inputContinuation = nil
@@ -148,11 +164,12 @@ public final class SpeechAnalyzerEngine: SpeechEngine {
             finalText = ""
         }
 
-        await cleanup()
+        await cleanup(expectedToken: token)
         return finalText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public func cancel() async {
+        activeToken = nil
         stopAudioCapture()
         inputContinuation?.finish()
         inputContinuation = nil
@@ -160,23 +177,43 @@ public final class SpeechAnalyzerEngine: SpeechEngine {
             await analyzer.cancelAndFinishNow()
         }
         resultsTask?.cancel()
-        await cleanup()
+        await cleanup(expectedToken: nil)
     }
 
-    private func stopAudioCapture() {
-        if let engine = audioEngine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
+    private func ensureActive(_ token: UUID) throws {
+        if Task.isCancelled || activeToken != token {
+            throw CancellationError()
         }
     }
 
-    private func cleanup() async {
-        stopAudioCapture()
+    private func stopAudioCapture() {
+        guard let engine = audioEngine else { return }
+        if hasInstalledTap {
+            engine.inputNode.removeTap(onBus: 0)
+            hasInstalledTap = false
+        }
+        if engine.isRunning {
+            engine.stop()
+        }
+        engine.reset()
         audioEngine = nil
+    }
+
+    private func cleanup(expectedToken: UUID?) async {
+        if let expectedToken, activeToken != nil, activeToken != expectedToken {
+            return
+        }
+        stopAudioCapture()
+        inputContinuation?.finish()
+        inputContinuation = nil
+        if let analyzer = analyzer {
+            await analyzer.cancelAndFinishNow()
+        }
+        resultsTask?.cancel()
         analyzer = nil
         transcriber = nil
-        inputContinuation = nil
         resultsTask = nil
+        activeToken = nil
         isRunning = false
     }
 

@@ -111,7 +111,7 @@ public struct NotchOverlayView: View {
         switch model.phase {
         case .hidden:
             return model.metrics.notchHeight
-        case .listening, .finalizing, .downloadingModel:
+        case .starting, .listening, .finalizing, .downloadingModel:
             return hasTranscript ? 124 : 96
         case .inserted:
             return 84
@@ -181,9 +181,18 @@ public struct NotchOverlayView: View {
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.92))
 
+                if model.isHandsFree && (model.phase == .listening || model.phase == .starting) {
+                    Label("Hands-free", systemImage: "lock.fill")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color(red: 1.0, green: 0.78, blue: 0.35))
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(Color.orange.opacity(0.18), in: Capsule())
+                }
+
                 Spacer()
 
-                Text(model.hotkeyBadge)
+                Text(model.isHandsFree && model.phase == .listening ? "Press \(model.hotkeyBadge) to finish" : model.hotkeyBadge)
                     .font(.system(size: 10.5, weight: .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(0.55))
                     .padding(.horizontal, 7)
@@ -192,6 +201,18 @@ public struct NotchOverlayView: View {
             }
 
             switch model.phase {
+            case .starting:
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                    Text("Starting microphone…")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, 4)
+
             case .listening, .finalizing:
                 HStack(spacing: 14) {
                     LiveWaveformView(
@@ -204,7 +225,7 @@ public struct NotchOverlayView: View {
                 if hasTranscript {
                     transcriptLine
                 } else {
-                    Text("Speak now — release \(model.hotkeyBadge) to insert")
+                    Text(model.isHandsFree ? "Speak now — press \(model.hotkeyBadge) to finish · Esc to cancel" : "Speak now — release \(model.hotkeyBadge) to insert")
                         .font(.system(size: 12.5, weight: .regular))
                         .foregroundStyle(.white.opacity(0.48))
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -288,7 +309,7 @@ public struct NotchOverlayView: View {
                 .frame(width: 8, height: 8)
                 .shadow(color: Color.red.opacity(pulseDot ? 0.85 : 0.25), radius: pulseDot ? 6 : 2)
                 .scaleEffect(pulseDot ? 1.15 : 0.90)
-        case .finalizing, .downloadingModel:
+        case .starting, .finalizing, .downloadingModel:
             Circle()
                 .fill(Color.orange)
                 .frame(width: 8, height: 8)
@@ -307,6 +328,7 @@ public struct NotchOverlayView: View {
 
     private var statusTitle: String {
         switch model.phase {
+        case .starting: return "Starting…"
         case .listening: return "Listening"
         case .finalizing: return "Transcribing…"
         case .downloadingModel: return "Downloading Model"

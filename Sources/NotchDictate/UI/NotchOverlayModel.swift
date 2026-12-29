@@ -2,6 +2,7 @@ import Foundation
 
 public enum OverlayPhase: Equatable, Sendable {
     case hidden
+    case starting
     case downloadingModel
     case listening
     case finalizing
@@ -26,6 +27,7 @@ public enum OverlayPhase: Equatable, Sendable {
 @MainActor
 public final class NotchOverlayModel: ObservableObject {
     @Published public var phase: OverlayPhase = .hidden
+    @Published public var isHandsFree: Bool = false
     @Published public var finalizedTranscript: String = ""
     @Published public var volatileTranscript: String = ""
     @Published public var waveformBars: [CGFloat] = Array(repeating: 0.10, count: 28)
@@ -53,6 +55,7 @@ public final class NotchOverlayModel: ObservableObject {
     }
 
     public func applyDemoState() {
+        isHandsFree = false
         phase = .listening
         finalizedTranscript = "Hey, let's build the native Swift notch dictation app"
         volatileTranscript = "with live on-device transcription..."

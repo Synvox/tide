@@ -14,6 +14,7 @@ public struct TranscriptUpdate: Equatable, Sendable {
 
 public enum SpeechEngineStatus: Equatable, Sendable {
     case idle
+    case starting
     case downloadingModel
     case listening
     case finalizing
@@ -45,7 +46,7 @@ public enum SpeechEngineError: LocalizedError, Sendable {
 
 /// Extensible on-device speech-to-text protocol.
 /// Additional engines (WhisperKit, Parakeet CoreML) can conform to this protocol.
-public protocol SpeechEngine: AnyObject {
+public protocol SpeechEngine: AnyObject, Sendable {
     var displayName: String { get }
     var isOnDevice: Bool { get }
 

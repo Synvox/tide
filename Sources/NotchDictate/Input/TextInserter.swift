@@ -3,6 +3,12 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 
+@MainActor
+public protocol TextInserting: AnyObject {
+    @discardableResult
+    func insertAtCursor(_ text: String) -> Bool
+}
+
 public struct PasteboardSnapshot: Sendable {
     public struct Item: Sendable {
         public let payloads: [(typeRawValue: String, data: Data)]
@@ -45,7 +51,7 @@ public struct PasteboardSnapshot: Sendable {
 }
 
 @MainActor
-public final class TextInserter {
+public final class TextInserter: TextInserting {
     public init() {}
 
     /// Copies text to the system pasteboard, synthesizes Cmd+V, and restores the prior clipboard.
