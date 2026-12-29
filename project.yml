@@ -1,4 +1,4 @@
-name: NotchDictate
+name: Tide
 options:
   bundleIdPrefix: com.ryanallred
   deploymentTarget:
@@ -14,45 +14,45 @@ settings:
     CODE_SIGN_IDENTITY: "Apple Development"
     ENABLE_HARDENED_RUNTIME: YES
 targets:
-  NotchDictate:
+  Tide:
     type: application
     platform: macOS
     sources:
-      - path: Sources/NotchDictate
+      - path: Sources/Tide
         excludes:
           - "Resources/**"
     info:
-      path: Sources/NotchDictate/Resources/Info.plist
+      path: Sources/Tide/Resources/Info.plist
       properties:
-        CFBundleDisplayName: NotchDictate
-        CFBundleName: NotchDictate
+        CFBundleDisplayName: Tide
+        CFBundleName: Tide
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
         LSUIElement: true
         LSMinimumSystemVersion: "15.0"
-        NSMicrophoneUsageDescription: "NotchDictate uses your microphone for push-to-talk voice dictation."
-        NSSpeechRecognitionUsageDescription: "NotchDictate uses on-device speech recognition to transcribe your voice privately."
+        NSMicrophoneUsageDescription: "Tide uses your microphone for push-to-talk voice dictation."
+        NSSpeechRecognitionUsageDescription: "Tide uses on-device speech recognition to transcribe your voice privately."
         NSHumanReadableCopyright: "Copyright © 2026 Ryan Allred."
     entitlements:
-      path: Sources/NotchDictate/Resources/NotchDictate.entitlements
+      path: Sources/Tide/Resources/Tide.entitlements
       properties:
         com.apple.security.app-sandbox: false
         com.apple.security.device.audio-input: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.ryanallred.notchdictate
-        PRODUCT_NAME: NotchDictate
+        PRODUCT_BUNDLE_IDENTIFIER: com.ryanallred.tide
+        PRODUCT_NAME: Tide
         COMBINE_HIDPI_IMAGES: YES
-  NotchDictateTests:
+  TideTests:
     type: bundle.unit-test
     platform: macOS
     sources:
-      - path: Tests/NotchDictateTests
+      - path: Tests/TideTests
     dependencies:
-      - target: NotchDictate
+      - target: Tide
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.ryanallred.notchdictate.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.ryanallred.tide.tests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/NotchDictate.app/Contents/MacOS/NotchDictate"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Tide.app/Contents/MacOS/Tide"
         BUNDLE_LOADER: "$(TEST_HOST)"

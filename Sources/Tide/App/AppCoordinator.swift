@@ -11,7 +11,7 @@ public enum DictationSessionState: Equatable, Sendable {
 
 @MainActor
 public final class AppCoordinator: ObservableObject {
-    private static let hotkeyDefaultsKey = "NotchDictate.selectedHotkey"
+    private static let hotkeyDefaultsKey = "Tide.selectedHotkey"
 
     @Published public var selectedHotkey: HotkeyOption {
         didSet {

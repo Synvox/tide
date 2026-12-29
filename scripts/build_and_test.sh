@@ -12,8 +12,8 @@ xcodegen generate
 
 echo "==> Running unit tests (Debug)"
 xcodebuild \
-  -project NotchDictate.xcodeproj \
-  -scheme NotchDictate \
+  -project Tide.xcodeproj \
+  -scheme Tide \
   -configuration Debug \
   -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath "$REPO_ROOT/.build/DerivedData" \
@@ -21,8 +21,8 @@ xcodebuild \
 
 echo "==> Building Release app"
 xcodebuild \
-  -project NotchDictate.xcodeproj \
-  -scheme NotchDictate \
+  -project Tide.xcodeproj \
+  -scheme Tide \
   -configuration Release \
   -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath "$REPO_ROOT/.build/DerivedData" \

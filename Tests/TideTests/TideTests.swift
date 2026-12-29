@@ -1,7 +1,7 @@
 import Carbon.HIToolbox
 import CoreGraphics
 import XCTest
-@testable import NotchDictate
+@testable import Tide
 
 // MARK: - Test Doubles
 
@@ -120,7 +120,7 @@ private final class FakeTextInserter: TextInserting {
 
 // MARK: - Tests
 
-final class NotchDictateTests: XCTestCase {
+final class TideTests: XCTestCase {
 
     // MARK: Push-to-Talk & Hands-Free State Machine
 

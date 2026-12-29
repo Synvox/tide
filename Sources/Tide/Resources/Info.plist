@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>NotchDictate</string>
+	<string>Tide</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -13,7 +13,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>NotchDictate</string>
+	<string>Tide</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -27,8 +27,8 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 Ryan Allred.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>NotchDictate uses your microphone for push-to-talk voice dictation.</string>
+	<string>Tide uses your microphone for push-to-talk voice dictation.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>NotchDictate uses on-device speech recognition to transcribe your voice privately.</string>
+	<string>Tide uses on-device speech recognition to transcribe your voice privately.</string>
 </dict>
 </plist>

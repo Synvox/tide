@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @main
-struct NotchDictateApp: App {
+struct TideApp: App {
     @StateObject private var coordinator = AppCoordinator()
 
     var body: some Scene {
@@ -20,7 +20,7 @@ struct MenuBarContentView: View {
     @ObservedObject var coordinator: AppCoordinator
 
     var body: some View {
-        Text("NotchDictate — \(coordinator.statusSummary)")
+        Text("Tide — \(coordinator.statusSummary)")
             .font(.headline)
         Text("Engine: \(coordinator.engineDisplayName)")
             .font(.caption)
@@ -71,7 +71,7 @@ struct MenuBarContentView: View {
 
         Divider()
 
-        Button("Quit NotchDictate") {
+        Button("Quit Tide") {
             coordinator.cancelDictation()
             NSApplication.shared.terminate(nil)
         }
