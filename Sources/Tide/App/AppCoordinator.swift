@@ -18,6 +18,7 @@ public final class AppCoordinator: ObservableObject {
             UserDefaults.standard.set(selectedHotkey.rawValue, forKey: Self.hotkeyDefaultsKey)
             hotkeyMonitor.updateHotkey(selectedHotkey)
             panelController.model.hotkeyBadge = selectedHotkey.shortBadge
+            permissionsSetupModel.hotkeyName = selectedHotkey.plainName
         }
     }
 
@@ -30,6 +31,8 @@ public final class AppCoordinator: ObservableObject {
 
     public let permissions: PermissionsManager
     private let permissionProvider: any PermissionProviding
+    public let permissionsSetupModel: PermissionsSetupModel
+    private let permissionsWindowController: PermissionsSetupWindowController?
     public let panelController: NotchPanelController
     private let speechEngine: any SpeechEngine
     private let hotkeyMonitor: GlobalHotkeyMonitor
@@ -53,14 +56,23 @@ public final class AppCoordinator: ObservableObject {
         permissionProvider: (any PermissionProviding)? = nil,
         textInserter: (any TextInserting)? = nil,
         panelController: NotchPanelController? = nil,
-        startHotkeyMonitor: Bool = true
+        startHotkeyMonitor: Bool = true,
+        autoPresentPermissionsOnLaunch: Bool? = nil
     ) {
         let savedHotkey = UserDefaults.standard.string(forKey: Self.hotkeyDefaultsKey)
             .flatMap(HotkeyOption.init(rawValue:)) ?? .rightOption
         self.selectedHotkey = savedHotkey
         let defaultPermissions = PermissionsManager()
+        let resolvedPermissions = permissionProvider ?? defaultPermissions
         self.permissions = defaultPermissions
-        self.permissionProvider = permissionProvider ?? defaultPermissions
+        self.permissionProvider = resolvedPermissions
+        let setupModel = PermissionsSetupModel(
+            permissionProvider: resolvedPermissions,
+            hotkeyName: savedHotkey.plainName
+        )
+        self.permissionsSetupModel = setupModel
+        let isRunningTests = NSClassFromString("XCTestCase") != nil
+        self.permissionsWindowController = isRunningTests ? nil : PermissionsSetupWindowController(model: setupModel)
         self.panelController = panelController ?? NotchPanelController()
         self.speechEngine = speechEngine ?? SpeechEngineFactory.makeDefaultEngine()
         self.textInserter = textInserter ?? TextInserter()
@@ -68,7 +80,7 @@ public final class AppCoordinator: ObservableObject {
 
         self.panelController.model.hotkeyBadge = savedHotkey.shortBadge
         self.panelController.model.onOpenPermissions = { [weak self] in
-            self?.openFirstMissingPermissionPane()
+            self?.openPermissionsSetup()
         }
 
         hotkeyMonitor.onStartRecording = { [weak self] in
@@ -97,9 +109,23 @@ public final class AppCoordinator: ObservableObject {
             }
         }
 
+        let shouldAutoPresent = autoPresentPermissionsOnLaunch ?? !isRunningTests
         if ProcessInfo.processInfo.arguments.contains("--demo-overlay") {
             startDemoPreview()
+        } else if shouldAutoPresent {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.evaluateLaunchPermissionsSetup()
+            }
         }
+    }
+
+    @discardableResult
+    public func evaluateLaunchPermissionsSetup() -> Bool {
+        permissionsSetupModel.evaluateLaunchPresentation()
+    }
+
+    public func openPermissionsSetup() {
+        permissionsSetupModel.present()
     }
 
     public func toggleDemoPreview() {
@@ -285,6 +311,7 @@ public final class AppCoordinator: ObservableObject {
             statusSummary = "Permissions needed"
             panelController.model.phase = .permissionRequired(missing)
             scheduleAutoDismiss(after: 4.5)
+            openPermissionsSetup()
             return
         }
 

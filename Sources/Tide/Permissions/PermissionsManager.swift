@@ -4,14 +4,38 @@ import AVFoundation
 import Foundation
 import Speech
 
+public enum PermissionStatus: Equatable, Sendable {
+    case notDetermined
+    case granted
+    case denied
+}
+
 public struct PermissionSnapshot: Equatable, Sendable {
-    public let microphoneGranted: Bool
-    public let speechGranted: Bool
+    public let microphoneStatus: PermissionStatus
+    public let speechStatus: PermissionStatus
     public let accessibilityGranted: Bool
 
+    public var microphoneGranted: Bool {
+        microphoneStatus == .granted
+    }
+
+    public var speechGranted: Bool {
+        speechStatus == .granted
+    }
+
+    public init(
+        microphoneStatus: PermissionStatus,
+        speechStatus: PermissionStatus,
+        accessibilityGranted: Bool
+    ) {
+        self.microphoneStatus = microphoneStatus
+        self.speechStatus = speechStatus
+        self.accessibilityGranted = accessibilityGranted
+    }
+
     public init(microphoneGranted: Bool, speechGranted: Bool, accessibilityGranted: Bool) {
-        self.microphoneGranted = microphoneGranted
-        self.speechGranted = speechGranted
+        self.microphoneStatus = microphoneGranted ? .granted : .denied
+        self.speechStatus = speechGranted ? .granted : .denied
         self.accessibilityGranted = accessibilityGranted
     }
 
@@ -40,6 +64,7 @@ public protocol PermissionProviding: AnyObject {
     func refresh()
     func requestMicrophoneIfNeeded() async -> Bool
     func requestSpeechRecognitionIfNeeded() async -> Bool
+    func promptAccessibility()
     func openSystemSettings(_ pane: PermissionPane)
 }
 
@@ -52,12 +77,34 @@ public final class PermissionsManager: ObservableObject, PermissionProviding {
     }
 
     public static func currentSnapshot() -> PermissionSnapshot {
-        let mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        let speech = SFSpeechRecognizer.authorizationStatus() == .authorized
+        let micStatus: PermissionStatus
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized:
+            micStatus = .granted
+        case .notDetermined:
+            micStatus = .notDetermined
+        case .denied, .restricted:
+            micStatus = .denied
+        @unknown default:
+            micStatus = .denied
+        }
+
+        let speechStatus: PermissionStatus
+        switch SFSpeechRecognizer.authorizationStatus() {
+        case .authorized:
+            speechStatus = .granted
+        case .notDetermined:
+            speechStatus = .notDetermined
+        case .denied, .restricted:
+            speechStatus = .denied
+        @unknown default:
+            speechStatus = .denied
+        }
+
         let ax = AXIsProcessTrusted()
         return PermissionSnapshot(
-            microphoneGranted: mic,
-            speechGranted: speech,
+            microphoneStatus: micStatus,
+            speechStatus: speechStatus,
             accessibilityGranted: ax
         )
     }

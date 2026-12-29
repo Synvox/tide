@@ -81,6 +81,26 @@ private final class FakeSpeechEngine: SpeechEngine, @unchecked Sendable {
 private final class FakePermissions: PermissionProviding {
     var snapshot: PermissionSnapshot
     var micDelayNanoseconds: UInt64 = 0
+    var nextMicrophoneStatusAfterRequest: PermissionStatus?
+    var nextSpeechStatusAfterRequest: PermissionStatus?
+
+    private(set) var refreshCount = 0
+    private(set) var micRequestCount = 0
+    private(set) var speechRequestCount = 0
+    private(set) var accessibilityPromptCount = 0
+    private(set) var openedPanes: [PermissionPane] = []
+
+    init(
+        micStatus: PermissionStatus,
+        speechStatus: PermissionStatus,
+        accessibility: Bool = true
+    ) {
+        self.snapshot = PermissionSnapshot(
+            microphoneStatus: micStatus,
+            speechStatus: speechStatus,
+            accessibilityGranted: accessibility
+        )
+    }
 
     init(mic: Bool = true, speech: Bool = true, accessibility: Bool = true) {
         self.snapshot = PermissionSnapshot(
@@ -90,20 +110,44 @@ private final class FakePermissions: PermissionProviding {
         )
     }
 
-    func refresh() {}
+    func refresh() {
+        refreshCount += 1
+    }
 
     func requestMicrophoneIfNeeded() async -> Bool {
+        micRequestCount += 1
         if micDelayNanoseconds > 0 {
             try? await Task.sleep(nanoseconds: micDelayNanoseconds)
+        }
+        if let next = nextMicrophoneStatusAfterRequest {
+            snapshot = PermissionSnapshot(
+                microphoneStatus: next,
+                speechStatus: snapshot.speechStatus,
+                accessibilityGranted: snapshot.accessibilityGranted
+            )
         }
         return snapshot.microphoneGranted
     }
 
     func requestSpeechRecognitionIfNeeded() async -> Bool {
+        speechRequestCount += 1
+        if let next = nextSpeechStatusAfterRequest {
+            snapshot = PermissionSnapshot(
+                microphoneStatus: snapshot.microphoneStatus,
+                speechStatus: next,
+                accessibilityGranted: snapshot.accessibilityGranted
+            )
+        }
         return snapshot.speechGranted
     }
 
-    func openSystemSettings(_ pane: PermissionPane) {}
+    func promptAccessibility() {
+        accessibilityPromptCount += 1
+    }
+
+    func openSystemSettings(_ pane: PermissionPane) {
+        openedPanes.append(pane)
+    }
 }
 
 @MainActor
@@ -456,5 +500,120 @@ final class TideTests: XCTestCase {
         XCTAssertEqual(bars.count, 28)
         XCTAssertTrue(bars.allSatisfy { $0 >= 0.08 && $0 <= 1.0 })
         XCTAssertGreaterThan(bars[14], bars[0])
+    }
+
+    // MARK: Permissions Onboarding Window Logic
+
+    @MainActor
+    func testSetupWindowOpensOnceOnLaunchWhenAnyPermissionMissing() {
+        let perms = FakePermissions(micStatus: .granted, speechStatus: .granted, accessibility: false)
+        let model = PermissionsSetupModel(permissionProvider: perms)
+        var openCalls = 0
+        model.onRequestOpenWindow = { openCalls += 1 }
+
+        XCTAssertTrue(model.evaluateLaunchPresentation())
+        XCTAssertTrue(model.isVisible)
+        XCTAssertFalse(model.isAllGrantedCelebration)
+        XCTAssertEqual(openCalls, 1)
+
+        // User closes window; calling launch evaluation again must not reopen in a loop
+        model.handleWindowClosedByUser()
+        XCTAssertFalse(model.isVisible)
+        XCTAssertFalse(model.evaluateLaunchPresentation())
+        XCTAssertFalse(model.isVisible)
+        XCTAssertEqual(openCalls, 1)
+
+        // Reopening on demand (e.g. from menu bar) still works
+        model.present()
+        XCTAssertTrue(model.isVisible)
+        XCTAssertEqual(openCalls, 2)
+    }
+
+    @MainActor
+    func testSetupWindowDoesNotOpenOnLaunchWhenAllPermissionsGranted() {
+        let perms = FakePermissions(mic: true, speech: true, accessibility: true)
+        let model = PermissionsSetupModel(permissionProvider: perms)
+        var openCalls = 0
+        model.onRequestOpenWindow = { openCalls += 1 }
+
+        XCTAssertFalse(model.evaluateLaunchPresentation())
+        XCTAssertFalse(model.isVisible)
+        XCTAssertEqual(openCalls, 0)
+    }
+
+    @MainActor
+    func testSetupWindowActionButtonsPromptWhenNotDeterminedAndOpenSettingsWhenDenied() async {
+        let perms = FakePermissions(micStatus: .notDetermined, speechStatus: .denied, accessibility: false)
+        perms.nextMicrophoneStatusAfterRequest = .granted
+        let model = PermissionsSetupModel(permissionProvider: perms)
+        model.present()
+
+        // Mic is notDetermined -> triggers system request prompt
+        model.handleMicrophoneAction()
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertEqual(perms.micRequestCount, 1)
+        XCTAssertTrue(model.snapshot.microphoneGranted)
+        XCTAssertTrue(perms.openedPanes.isEmpty)
+
+        // Speech is denied -> opens Privacy_SpeechRecognition pane directly
+        model.handleSpeechAction()
+        XCTAssertEqual(perms.speechRequestCount, 0)
+        XCTAssertEqual(perms.openedPanes, [.speechRecognition])
+
+        // Accessibility -> prompts AX trust AND opens Privacy_Accessibility pane
+        model.handleAccessibilityAction()
+        XCTAssertEqual(perms.accessibilityPromptCount, 1)
+        XCTAssertEqual(perms.openedPanes, [.speechRecognition, .accessibility])
+    }
+
+    @MainActor
+    func testSetupWindowTransitionsToAllGrantedAndAutoCloses() async {
+        let perms = FakePermissions(micStatus: .granted, speechStatus: .granted, accessibility: false)
+        let model = PermissionsSetupModel(permissionProvider: perms, autoCloseDelaySeconds: 0.08)
+        var closeCalls = 0
+        model.onRequestCloseWindow = { closeCalls += 1 }
+
+        XCTAssertTrue(model.evaluateLaunchPresentation())
+        XCTAssertTrue(model.isVisible)
+        XCTAssertFalse(model.isAllGrantedCelebration)
+
+        // Grant the final permission and poll
+        perms.snapshot = PermissionSnapshot(
+            microphoneStatus: .granted,
+            speechStatus: .granted,
+            accessibilityGranted: true
+        )
+        model.refreshStatus()
+
+        XCTAssertTrue(model.isAllGrantedCelebration)
+        XCTAssertTrue(model.isVisible)
+
+        // Wait for auto-close delay
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertFalse(model.isVisible)
+        XCTAssertEqual(closeCalls, 1)
+    }
+
+    @MainActor
+    func testPressingHotkeyWithMissingPermissionsOpensSetupWindow() async {
+        let engine = FakeSpeechEngine()
+        let perms = FakePermissions(mic: false, speech: true, accessibility: true)
+        let inserter = FakeTextInserter()
+        let coordinator = AppCoordinator(
+            speechEngine: engine,
+            permissionProvider: perms,
+            textInserter: inserter,
+            startHotkeyMonitor: false,
+            autoPresentPermissionsOnLaunch: false
+        )
+
+        XCTAssertFalse(coordinator.permissionsSetupModel.isVisible)
+
+        coordinator.beginDictation()
+        await coordinator.waitForIdle()
+
+        XCTAssertEqual(engine.startCount, 0)
+        XCTAssertFalse(engine.isCapturing)
+        XCTAssertTrue(coordinator.permissionsSetupModel.isVisible)
     }
 }

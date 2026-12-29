@@ -46,6 +46,10 @@ struct MenuBarContentView: View {
         Divider()
 
         // Permissions section
+        Button("Set Up Permissions…") {
+            coordinator.openPermissionsSetup()
+        }
+
         Menu(permissionsMenuTitle) {
             Button(permissionRow("Microphone", granted: coordinator.permissions.snapshot.microphoneGranted)) {
                 coordinator.permissions.openSystemSettings(.microphone)

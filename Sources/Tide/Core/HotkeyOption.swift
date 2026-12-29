@@ -21,6 +21,16 @@ public enum HotkeyOption: String, CaseIterable, Identifiable, Codable, Sendable 
         }
     }
 
+    public var plainName: String {
+        switch self {
+        case .rightOption: return "Right Option"
+        case .leftOption: return "Left Option"
+        case .eitherOption: return "Option"
+        case .rightCommand: return "Right Command"
+        case .fnGlobe: return "Fn / Globe"
+        }
+    }
+
     public var shortBadge: String {
         switch self {
         case .rightOption: return "Right ⌥"

@@ -40,7 +40,7 @@ The project uses automatic signing. Set `DEVELOPMENT_TEAM` in `project.yml` to y
 
 ## Permissions
 
-Tide needs three permissions, which you can grant in System Settings under Privacy & Security. The menu bar menu links to each one.
+Tide needs three permissions, which you can grant in System Settings under Privacy & Security. When you launch Tide with any permission missing, a setup window opens automatically to walk you through enabling them (and closes once all three are granted). You can reopen it anytime from the menu bar via **Set Up Permissions…**.
 
 - **Microphone**, to hear you while you dictate.
 - **Speech Recognition**, for on-device transcription.
