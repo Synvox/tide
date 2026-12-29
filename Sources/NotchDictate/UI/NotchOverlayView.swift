@@ -1,0 +1,319 @@
+import SwiftUI
+
+/// Pure black Enconvo-style notch pill with concave top ears that merge into the screen's top edge.
+public struct NotchPillShape: Shape {
+    public var topEarRadius: CGFloat
+    public var bottomCornerRadius: CGFloat
+
+    public init(topEarRadius: CGFloat = 12, bottomCornerRadius: CGFloat = 22) {
+        self.topEarRadius = topEarRadius
+        self.bottomCornerRadius = bottomCornerRadius
+    }
+
+    public var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(topEarRadius, bottomCornerRadius) }
+        set {
+            topEarRadius = newValue.first
+            bottomCornerRadius = newValue.second
+        }
+    }
+
+    public func path(in rect: CGRect) -> Path {
+        let ear = min(topEarRadius, rect.width * 0.12, rect.height * 0.35)
+        let br = min(bottomCornerRadius, (rect.width - ear * 2) / 2, rect.height - ear)
+
+        var p = Path()
+        // Start at top-left outer ear edge
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        // Concave curve curving down into the left wall of the pill
+        p.addQuadCurve(
+            to: CGPoint(x: rect.minX + ear, y: rect.minY + ear),
+            control: CGPoint(x: rect.minX + ear, y: rect.minY)
+        )
+        // Left vertical edge down to bottom-left corner
+        p.addLine(to: CGPoint(x: rect.minX + ear, y: rect.maxY - br))
+        // Bottom-left rounded corner
+        p.addQuadCurve(
+            to: CGPoint(x: rect.minX + ear + br, y: rect.maxY),
+            control: CGPoint(x: rect.minX + ear, y: rect.maxY)
+        )
+        // Bottom edge
+        p.addLine(to: CGPoint(x: rect.maxX - ear - br, y: rect.maxY))
+        // Bottom-right rounded corner
+        p.addQuadCurve(
+            to: CGPoint(x: rect.maxX - ear, y: rect.maxY - br),
+            control: CGPoint(x: rect.maxX - ear, y: rect.maxY)
+        )
+        // Right vertical edge up to top-right ear
+        p.addLine(to: CGPoint(x: rect.maxX - ear, y: rect.minY + ear))
+        // Concave curve out to top-right outer ear edge
+        p.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: rect.minY),
+            control: CGPoint(x: rect.maxX - ear, y: rect.minY)
+        )
+        p.closeSubpath()
+        return p
+    }
+}
+
+public struct LiveWaveformView: View {
+    public let bars: [CGFloat]
+    public let isActive: Bool
+
+    public init(bars: [CGFloat], isActive: Bool) {
+        self.bars = bars
+        self.isActive = isActive
+    }
+
+    public var body: some View {
+        HStack(alignment: .center, spacing: 3) {
+            ForEach(Array(bars.enumerated()), id: \.offset) { index, value in
+                let centerDist = abs(CGFloat(index) - CGFloat(bars.count - 1) / 2.0) / max(1, CGFloat(bars.count) / 2.0)
+                let height = max(4, min(26, 4 + value * 22))
+                Capsule(style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: isActive
+                                ? [
+                                    Color.white.opacity(0.95 - centerDist * 0.25),
+                                    Color(red: 0.56, green: 0.80, blue: 1.0).opacity(0.85 - centerDist * 0.30)
+                                ]
+                                : [Color.white.opacity(0.35), Color.white.opacity(0.20)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(width: 3, height: height)
+                    .animation(.easeOut(duration: 0.08), value: value)
+            }
+        }
+        .frame(height: 28)
+    }
+}
+
+public struct NotchOverlayView: View {
+    @ObservedObject public var model: NotchOverlayModel
+    @State private var pulseDot = false
+
+    public init(model: NotchOverlayModel) {
+        self.model = model
+    }
+
+    private var isExpanded: Bool {
+        model.phase.isExpanded
+    }
+
+    private var targetWidth: CGFloat {
+        isExpanded ? 432 : model.metrics.notchWidth + 24
+    }
+
+    private var targetHeight: CGFloat {
+        switch model.phase {
+        case .hidden:
+            return model.metrics.notchHeight
+        case .listening, .finalizing, .downloadingModel:
+            return hasTranscript ? 124 : 96
+        case .inserted:
+            return 84
+        case .permissionRequired, .error:
+            return 108
+        }
+    }
+
+    private var hasTranscript: Bool {
+        !model.finalizedTranscript.isEmpty || !model.volatileTranscript.isEmpty
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                NotchPillShape(
+                    topEarRadius: isExpanded ? 14 : 10,
+                    bottomCornerRadius: isExpanded ? 24 : 12
+                )
+                .fill(Color.black)
+                .overlay(
+                    NotchPillShape(
+                        topEarRadius: isExpanded ? 14 : 10,
+                        bottomCornerRadius: isExpanded ? 24 : 12
+                    )
+                    .stroke(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.08), Color.white.opacity(0.16)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: isExpanded ? 0.75 : 0
+                    )
+                )
+                .shadow(color: Color.black.opacity(isExpanded ? 0.45 : 0.0), radius: 18, x: 0, y: 10)
+
+                if isExpanded {
+                    expandedContent
+                        .padding(.horizontal, 26)
+                        .padding(.top, max(10, model.metrics.notchHeight * 0.34))
+                        .padding(.bottom, 14)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                }
+            }
+            .frame(width: targetWidth, height: targetHeight)
+            .opacity(isExpanded ? 1.0 : 0.0)
+            .animation(.spring(response: 0.34, dampingFraction: 0.80), value: isExpanded)
+            .animation(.spring(response: 0.28, dampingFraction: 0.84), value: targetHeight)
+
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                pulseDot = true
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var expandedContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Top status bar
+            HStack(spacing: 8) {
+                statusIndicator
+                Text(statusTitle)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.92))
+
+                Spacer()
+
+                Text(model.hotkeyBadge)
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Color.white.opacity(0.10), in: Capsule())
+            }
+
+            switch model.phase {
+            case .listening, .finalizing:
+                HStack(spacing: 14) {
+                    LiveWaveformView(
+                        bars: model.waveformBars,
+                        isActive: model.phase == .listening
+                    )
+                    .frame(maxWidth: .infinity, alignment: .center)
+                }
+
+                if hasTranscript {
+                    transcriptLine
+                } else {
+                    Text("Speak now — release \(model.hotkeyBadge) to insert")
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(.white.opacity(0.48))
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .lineLimit(1)
+                }
+
+            case .downloadingModel:
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                    Text("Preparing on-device Apple speech model…")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, 4)
+
+            case .inserted(let preview):
+                Text(preview)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.86))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+            case .permissionRequired(let missing):
+                HStack(spacing: 10) {
+                    Text("Needs: \(missing.joined(separator: ", "))")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .lineLimit(2)
+                    Spacer()
+                    Button("Open Settings") {
+                        model.onOpenPermissions?()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .tint(.blue)
+                }
+
+            case .error(let message):
+                Text(message)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(red: 1.0, green: 0.65, blue: 0.60))
+                    .lineLimit(2)
+
+            case .hidden:
+                EmptyView()
+            }
+        }
+    }
+
+    private var transcriptLine: some View {
+        Group {
+            if !model.finalizedTranscript.isEmpty && !model.volatileTranscript.isEmpty {
+                (Text(model.finalizedTranscript + " ")
+                    .foregroundColor(.white)
+                 + Text(model.volatileTranscript)
+                    .foregroundColor(.white.opacity(0.62)))
+            } else if !model.finalizedTranscript.isEmpty {
+                Text(model.finalizedTranscript)
+                    .foregroundColor(.white)
+            } else {
+                Text(model.volatileTranscript)
+                    .foregroundColor(.white.opacity(0.72))
+            }
+        }
+        .font(.system(size: 13.5, weight: .regular))
+        .lineLimit(2)
+        .truncationMode(.head)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var statusIndicator: some View {
+        switch model.phase {
+        case .listening:
+            Circle()
+                .fill(Color(red: 1.0, green: 0.27, blue: 0.27))
+                .frame(width: 8, height: 8)
+                .shadow(color: Color.red.opacity(pulseDot ? 0.85 : 0.25), radius: pulseDot ? 6 : 2)
+                .scaleEffect(pulseDot ? 1.15 : 0.90)
+        case .finalizing, .downloadingModel:
+            Circle()
+                .fill(Color.orange)
+                .frame(width: 8, height: 8)
+        case .inserted:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.green)
+        case .permissionRequired, .error:
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.orange)
+        case .hidden:
+            EmptyView()
+        }
+    }
+
+    private var statusTitle: String {
+        switch model.phase {
+        case .listening: return "Listening"
+        case .finalizing: return "Transcribing…"
+        case .downloadingModel: return "Downloading Model"
+        case .inserted: return "Inserted"
+        case .permissionRequired: return "Permissions Required"
+        case .error: return "Dictation Error"
+        case .hidden: return ""
+        }
+    }
+}

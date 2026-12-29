@@ -1,0 +1,60 @@
+import Foundation
+
+public struct TranscriptUpdate: Equatable, Sendable {
+    public let finalized: String
+    public let volatile: String
+    public let combined: String
+
+    public init(finalized: String, volatile: String, combined: String) {
+        self.finalized = finalized
+        self.volatile = volatile
+        self.combined = combined
+    }
+}
+
+public enum SpeechEngineStatus: Equatable, Sendable {
+    case idle
+    case downloadingModel
+    case listening
+    case finalizing
+    case error(String)
+}
+
+public enum SpeechEngineError: LocalizedError, Sendable {
+    case microphoneUnavailable
+    case localeUnsupported(String)
+    case onDeviceUnavailable
+    case alreadyRunning
+    case audioConversionFailed
+
+    public var errorDescription: String? {
+        switch self {
+        case .microphoneUnavailable:
+            return "No audio input device available."
+        case .localeUnsupported(let id):
+            return "On-device speech model is not available for locale \(id)."
+        case .onDeviceUnavailable:
+            return "On-device speech recognition is unavailable on this Mac."
+        case .alreadyRunning:
+            return "Speech engine is already recording."
+        case .audioConversionFailed:
+            return "Could not convert microphone audio to the speech model format."
+        }
+    }
+}
+
+/// Extensible on-device speech-to-text protocol.
+/// Additional engines (WhisperKit, Parakeet CoreML) can conform to this protocol.
+public protocol SpeechEngine: AnyObject {
+    var displayName: String { get }
+    var isOnDevice: Bool { get }
+
+    func start(
+        onTranscript: @escaping @Sendable (TranscriptUpdate) -> Void,
+        onAudioLevel: @escaping @Sendable (CGFloat) -> Void,
+        onStatus: @escaping @Sendable (SpeechEngineStatus) -> Void
+    ) async throws
+
+    func stop() async throws -> String
+    func cancel() async
+}

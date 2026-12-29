@@ -1,0 +1,58 @@
+name: NotchDictate
+options:
+  bundleIdPrefix: com.ryanallred
+  deploymentTarget:
+    macOS: "15.0"
+  xcodeVersion: "27.3"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+    DEVELOPMENT_TEAM: Z8JVT2WZAZ
+    CODE_SIGN_STYLE: Automatic
+    CODE_SIGN_IDENTITY: "Apple Development"
+    ENABLE_HARDENED_RUNTIME: YES
+targets:
+  NotchDictate:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/NotchDictate
+        excludes:
+          - "Resources/**"
+    info:
+      path: Sources/NotchDictate/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: NotchDictate
+        CFBundleName: NotchDictate
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        LSUIElement: true
+        LSMinimumSystemVersion: "15.0"
+        NSMicrophoneUsageDescription: "NotchDictate uses your microphone for push-to-talk voice dictation."
+        NSSpeechRecognitionUsageDescription: "NotchDictate uses on-device speech recognition to transcribe your voice privately."
+        NSHumanReadableCopyright: "Copyright © 2026 Ryan Allred."
+    entitlements:
+      path: Sources/NotchDictate/Resources/NotchDictate.entitlements
+      properties:
+        com.apple.security.app-sandbox: false
+        com.apple.security.device.audio-input: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ryanallred.notchdictate
+        PRODUCT_NAME: NotchDictate
+        COMBINE_HIDPI_IMAGES: YES
+  NotchDictateTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/NotchDictateTests
+    dependencies:
+      - target: NotchDictate
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ryanallred.notchdictate.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/NotchDictate.app/Contents/MacOS/NotchDictate"
+        BUNDLE_LOADER: "$(TEST_HOST)"
