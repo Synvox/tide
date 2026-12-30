@@ -187,17 +187,6 @@ public struct NotchOverlayView: View {
                     notchHeight: model.metrics.notchHeight,
                     opacity: 1
                 )
-                pill.stroke(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.08), Color.white.opacity(0.16)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: shapeExpanded ? 0.75 : 0
-                )
-                .allowsHitTesting(false)
-                .frame(width: targetWidth, height: targetHeight, alignment: .top)
-
                 // Glass rim: 1 pt highlight just inside the edge, bright along the bottom
                 // and fading out toward the notch.
                 NotchRimHighlight(
@@ -593,48 +582,101 @@ struct OuterNotchMask: Shape {
 }
 
 
-/// Inner rim highlight. Every visual parameter lives in `NotchRimStyle`, so the look can
-/// be swapped without touching the overlay layout.
+/// Double-border glass rim adapted from the Crew avatar border: a thin black outer
+/// stroke centered on the pill edge, with a white inner bevel tucked just inside it.
+/// Unlike Crew, both fade from their brightest at the bottom to fully transparent
+/// toward the top, so nothing shows near the notch.
 struct NotchRimHighlight: View {
     var topEarRadius: CGFloat
     var bottomCornerRadius: CGFloat
 
+    private func insetRect(_ size: CGSize, by inset: CGFloat) -> CGRect {
+        CGRect(
+            x: inset,
+            y: inset,
+            width: max(0, size.width - inset * 2),
+            height: max(0, size.height - inset * 2)
+        )
+    }
+
+    private func shape(in rect: CGRect) -> Path {
+        NotchPillShape(topEarRadius: topEarRadius, bottomCornerRadius: bottomCornerRadius).path(in: rect)
+    }
+
     var body: some View {
         GeometryReader { geo in
-            let inset = NotchRimStyle.inset
-            let rect = CGRect(
-                x: inset,
-                y: inset,
-                width: max(0, geo.size.width - inset * 2),
-                height: max(0, geo.size.height - inset * 2)
-            )
-            NotchPillShape(topEarRadius: topEarRadius, bottomCornerRadius: bottomCornerRadius)
-                .path(in: rect)
-                .stroke(
-                    LinearGradient(
-                        stops: NotchRimStyle.gradientStops,
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: NotchRimStyle.lineWidth
-                )
+            ZStack {
+                if NotchRimStyle.sheenEnabled {
+                    shape(in: insetRect(geo.size, by: 0))
+                        .fill(
+                            LinearGradient(
+                                stops: NotchRimStyle.sheenStops,
+                                startPoint: .bottom,
+                                endPoint: .top
+                            )
+                        )
+                }
+                // White inner bevel, inset so it sits just inside the black stroke.
+                shape(in: insetRect(geo.size, by: NotchRimStyle.innerInset))
+                    .stroke(
+                        LinearGradient(
+                            stops: NotchRimStyle.whiteStops,
+                            startPoint: .bottom,
+                            endPoint: .top
+                        ),
+                        lineWidth: NotchRimStyle.innerLineWidth
+                    )
+                // Black outer stroke, centered on the edge, drawn on top.
+                shape(in: insetRect(geo.size, by: 0))
+                    .stroke(
+                        LinearGradient(
+                            stops: NotchRimStyle.blackStops,
+                            startPoint: .bottom,
+                            endPoint: .top
+                        ),
+                        lineWidth: NotchRimStyle.outerLineWidth
+                    )
+            }
         }
         .blendMode(NotchRimStyle.blendMode)
         .allowsHitTesting(false)
     }
 }
 
-/// Tunables for the inner rim highlight.
+/// Tunables for the glass rim. Widths use Crew's fixed 64 pt avatar reference, never the panel width.
 enum NotchRimStyle {
-    static let lineWidth: CGFloat = 1
-    /// Distance from the pill's edge to the stroke path.
-    static let inset: CGFloat = 1
+    static let referenceSide: CGFloat = 64
+    /// White inner bevel width, about 0.9 pt.
+    static let innerLineWidth: CGFloat = max(0.65, referenceSide * 0.014)
+    /// Black outer stroke width, about 0.96 pt.
+    static let outerLineWidth: CGFloat = max(0.7, referenceSide * 0.015)
+    /// Inset of the white bevel from the pill edge, about 0.91 pt.
+    static let innerInset: CGFloat = outerLineWidth * 0.95
     static let blendMode: BlendMode = .normal
-    /// Top to bottom. Transparent near the notch, white at about 0.6 alpha along the bottom.
-    static let gradientStops: [Gradient.Stop] = [
-        .init(color: .white.opacity(0), location: 0),
-        .init(color: .white.opacity(0), location: 0.35),
-        .init(color: .white.opacity(0.18), location: 0.7),
-        .init(color: .white.opacity(0.6), location: 1)
+
+    /// Bottom to top. Peak around 0.6 at the bottom edge and corners, gone before the notch.
+    static let whiteStops: [Gradient.Stop] = [
+        .init(color: .white.opacity(0.6), location: 0),
+        .init(color: .white.opacity(0.42), location: 0.25),
+        .init(color: .white.opacity(0.16), location: 0.55),
+        .init(color: .white.opacity(0), location: 0.8),
+        .init(color: .white.opacity(0), location: 1)
+    ]
+    /// Black outer stroke follows the same fade.
+    static let blackStops: [Gradient.Stop] = [
+        .init(color: .black.opacity(0.28), location: 0),
+        .init(color: .black.opacity(0.2), location: 0.25),
+        .init(color: .black.opacity(0.08), location: 0.55),
+        .init(color: .black.opacity(0), location: 0.8),
+        .init(color: .black.opacity(0), location: 1)
+    ]
+
+    /// Optional faint white sheen rising from the bottom. Off unless the strokes look flat.
+    static let sheenEnabled = false
+    static let sheenStops: [Gradient.Stop] = [
+        .init(color: .white.opacity(0.06), location: 0),
+        .init(color: .white.opacity(0.01), location: 0.3),
+        .init(color: .white.opacity(0), location: 0.6),
+        .init(color: .white.opacity(0), location: 1)
     ]
 }
