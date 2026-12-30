@@ -1,6 +1,10 @@
 # Tide
 
-Tide is a native Swift menu bar app for macOS that turns your voice into text. Hold a key, speak, and when you let go the transcript is copied to the clipboard, ready to paste with ⌘V. While you talk, a black panel grows out of the notch and shows a live aurora visualizer and several lines of the words as they are recognized.
+Tide is a native Swift menu bar app for macOS that turns your voice into text. Hold a key, speak, and when you let go the transcript is copied to the clipboard, ready to paste with ⌘V. While you talk, a black panel grows out of the notch and fades into blurred smoked glass, showing a live aurora visualizer behind it and several lines of the words as they are recognized.
+
+<p align="center">
+  <img src="docs/images/tide.png" width="720" alt="Tide showing a live transcription in four lines on a dark glass panel extending from the top of the screen, with a blue and purple aurora glowing behind the panel and spilling onto a cloudy blue wallpaper">
+</p>
 
 Speech-to-text runs on your Mac. On macOS 26 and later Tide uses Apple's SpeechAnalyzer; on earlier versions it falls back to on-device SFSpeechRecognizer. Audio is never sent to a server.
 
@@ -41,7 +45,7 @@ The corrected text is what gets copied, or pasted when Auto-paste is on.
 
 ## Aurora visualizer
 
-While you dictate, your transcript appears directly below the notch, with the same padding on the left, right, and bottom as the thickness of the notch. An aurora of luminous ribbons sits behind the panel, centered on its bottom edge, so half the light glows through the translucent lower part of the panel and half spills onto the desktop below. The ribbons flow, twist, and brighten with each syllable, respond to low, mid, and high speech frequencies, and settle into a gentle drift when you pause. They are silver when you are quiet and gain their full color as your voice gets louder.
+While you dictate, your transcript appears directly below the notch, with the same padding on the left, right, and bottom as the thickness of the notch. An aurora of luminous ribbons sits behind the panel, centered on its bottom edge, so half the light glows, blurred, through the smoked-glass lower part of the panel and half spills onto the desktop below. The ribbons flow, twist, and brighten with each syllable, respond to low, mid, and high speech frequencies, and settle into a gentle drift when you pause. They are silver when you are quiet and gain their full color as your voice gets louder.
 
 Aurora visualizer ported from React Bits “Strands” by David Haz, https://reactbits.dev.
 

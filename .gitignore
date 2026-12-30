@@ -4,6 +4,7 @@ Tide.xcodeproj/
 DerivedData/
 *.zip
 *.png
+!/docs/images/tide.png
 *.p12
 *.cer
 *.mobileprovision
