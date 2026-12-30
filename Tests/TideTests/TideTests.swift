@@ -141,8 +141,14 @@ private final class FakePermissions: PermissionProviding {
         return snapshot.speechGranted
     }
 
+    private(set) var inputMonitoringRequestCount = 0
+
     func promptAccessibility() {
         accessibilityPromptCount += 1
+    }
+
+    func requestInputMonitoring() {
+        inputMonitoringRequestCount += 1
     }
 
     func openSystemSettings(_ pane: PermissionPane) {
@@ -155,11 +161,26 @@ private final class FakeTextInserter: TextInserting {
     private(set) var insertedTexts: [String] = []
     var shouldSucceed = true
 
+    private(set) var copiedTexts: [String] = []
+
     @discardableResult
     func insertAtCursor(_ text: String) -> Bool {
         insertedTexts.append(text)
         return shouldSucceed
     }
+
+    func copyToPasteboard(_ text: String) {
+        copiedTexts.append(text)
+    }
+}
+
+/// Isolated defaults so tests never read or write the user's real Tide preferences.
+@MainActor
+private func makeTestDefaults() -> UserDefaults {
+    let name = "TideTests.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: name)!
+    defaults.removePersistentDomain(forName: name)
+    return defaults
 }
 
 // MARK: - Tests
@@ -310,7 +331,12 @@ final class TideTests: XCTestCase {
             speechEngine: engine,
             permissionProvider: perms,
             textInserter: inserter,
-            startHotkeyMonitor: false
+            startHotkeyMonitor: false,
+            defaults: {
+                let d = makeTestDefaults()
+                d.set(true, forKey: AppCoordinator.autoPasteDefaultsKey)
+                return d
+            }()
         )
 
         XCTAssertEqual(engine.startCount, 0)
@@ -335,7 +361,12 @@ final class TideTests: XCTestCase {
             speechEngine: engine,
             permissionProvider: perms,
             textInserter: inserter,
-            startHotkeyMonitor: false
+            startHotkeyMonitor: false,
+            defaults: {
+                let d = makeTestDefaults()
+                d.set(true, forKey: AppCoordinator.autoPasteDefaultsKey)
+                return d
+            }()
         )
 
         coordinator.beginDictation()
@@ -365,7 +396,12 @@ final class TideTests: XCTestCase {
             speechEngine: engine,
             permissionProvider: perms,
             textInserter: inserter,
-            startHotkeyMonitor: false
+            startHotkeyMonitor: false,
+            defaults: {
+                let d = makeTestDefaults()
+                d.set(true, forKey: AppCoordinator.autoPasteDefaultsKey)
+                return d
+            }()
         )
 
         coordinator.beginDictation()
@@ -402,7 +438,12 @@ final class TideTests: XCTestCase {
             speechEngine: engine,
             permissionProvider: perms,
             textInserter: inserter,
-            startHotkeyMonitor: false
+            startHotkeyMonitor: false,
+            defaults: {
+                let d = makeTestDefaults()
+                d.set(true, forKey: AppCoordinator.autoPasteDefaultsKey)
+                return d
+            }()
         )
 
         coordinator.beginDictation()
@@ -424,7 +465,12 @@ final class TideTests: XCTestCase {
             speechEngine: engine,
             permissionProvider: perms,
             textInserter: inserter,
-            startHotkeyMonitor: false
+            startHotkeyMonitor: false,
+            defaults: {
+                let d = makeTestDefaults()
+                d.set(true, forKey: AppCoordinator.autoPasteDefaultsKey)
+                return d
+            }()
         )
 
         coordinator.beginDictation()
@@ -494,19 +540,234 @@ final class TideTests: XCTestCase {
         XCTAssertEqual(assembler.combinedText, "Hello world!")
     }
 
-    func testAudioLevelSmootherClampsAndPropagates() {
+    func testAudioLevelSmootherClampsAndScrollsHistory() {
         var smoother = AudioLevelSmoother(barCount: 28)
         let bars = smoother.push(normalizedLevel: 1.5)
         XCTAssertEqual(bars.count, 28)
-        XCTAssertTrue(bars.allSatisfy { $0 >= 0.08 && $0 <= 1.0 })
-        XCTAssertGreaterThan(bars[14], bars[0])
+        XCTAssertTrue(bars.allSatisfy { $0 >= 0 && $0 <= 1.0 })
+        // Newest level enters at the right edge.
+        XCTAssertGreaterThan(bars[27], bars[0])
+
+        // History scrolls left: after silence the loud sample moves toward the left.
+        for _ in 0..<5 { _ = smoother.advance(level: 0) }
+        XCTAssertGreaterThan(smoother.bars[22], smoother.bars[27])
+    }
+
+    func testAudioLevelSmootherFastAttackSlowRelease() {
+        var smoother = AudioLevelSmoother(barCount: 28)
+        _ = smoother.advance(level: 1.0)
+        let afterAttack = smoother.envelope
+        XCTAssertEqual(afterAttack, 0.6, accuracy: 0.001, "attack should cover ~60% of the jump in one frame")
+
+        _ = smoother.advance(level: 0)
+        let released = afterAttack - smoother.envelope
+        XCTAssertEqual(released / afterAttack, 0.15, accuracy: 0.001, "release should drop ~15% per frame")
+        XCTAssertGreaterThan(afterAttack, released)
+    }
+
+    func testAudioLevelSmootherSilenceSettlesToLowIdleShimmer() {
+        var smoother = AudioLevelSmoother(barCount: 28)
+        for _ in 0..<10 { _ = smoother.advance(level: 1) }
+        for _ in 0..<90 { _ = smoother.advance(level: 0) }
+        XCTAssertLessThan(smoother.envelope, 0.01)
+        XCTAssertTrue(smoother.bars.allSatisfy { $0 > 0.0 && $0 <= 0.13 })
+    }
+
+    func testDecibelMappingBoundsAndPerceptualCurve() {
+        XCTAssertEqual(AudioLevelSmoother.normalizedLevel(decibels: -80), 0)
+        XCTAssertEqual(AudioLevelSmoother.normalizedLevel(decibels: -55), 0)
+        XCTAssertEqual(AudioLevelSmoother.normalizedLevel(decibels: -10), 1, accuracy: 0.0001)
+        XCTAssertEqual(AudioLevelSmoother.normalizedLevel(decibels: 0), 1)
+        XCTAssertEqual(AudioLevelSmoother.normalizedLevel(rms: 0), 0)
+
+        // -55 dBFS RMS amplitude is 10^(-55/20)
+        let floorAmp = pow(Float(10), Float(-55) / 20)
+        XCTAssertEqual(AudioLevelSmoother.normalizedLevel(rms: floorAmp), 0, accuracy: 0.001)
+        let ceilingAmp = pow(Float(10), Float(-10) / 20)
+        XCTAssertEqual(AudioLevelSmoother.normalizedLevel(rms: ceilingAmp), 1, accuracy: 0.001)
+
+        // Monotonic
+        var previous: Float = -1
+        for db in stride(from: Float(-60), through: Float(-5), by: 1) {
+            let v = AudioLevelSmoother.normalizedLevel(decibels: db)
+            XCTAssertGreaterThanOrEqual(v, previous)
+            previous = v
+        }
+
+        // Perceptual curve lifts the middle of the range above a linear mapping.
+        let mid = AudioLevelSmoother.normalizedLevel(decibels: -32.5)
+        XCTAssertGreaterThan(mid, 0.5)
+        XCTAssertEqual(mid, pow(Float(0.5), Float(0.65)), accuracy: 0.001)
+
+        // Typical speech around -30 dBFS should be clearly visible.
+        XCTAssertGreaterThan(AudioLevelSmoother.normalizedLevel(decibels: -30), 0.55)
+    }
+
+    func testAudioLevelMailboxKeepsPeakAndDrainsOnce() {
+        let mailbox = AudioLevelMailbox()
+        mailbox.submit(0.2, at: 100)
+        mailbox.submit(0.7, at: 100.01)
+        mailbox.submit(0.4, at: 100.02)
+        XCTAssertEqual(mailbox.drain(now: 100.03), 0.7, accuracy: 0.0001)
+        // Held briefly when no new buffer arrived
+        XCTAssertEqual(mailbox.drain(now: 100.05), 0.7, accuracy: 0.0001)
+        // Then decays toward silence
+        XCTAssertLessThan(mailbox.drain(now: 100.5), 0.7)
+        mailbox.submit(3, at: 101)
+        XCTAssertEqual(mailbox.drain(now: 101), 1, accuracy: 0.0001)
+    }
+
+    func testTranscriptViewportGrowsUpToSixLinesThenCaps() {
+        let oneLine = NotchOverlayLayout.transcriptViewportHeight(finalized: "Hello there", volatile: "")
+        XCTAssertEqual(oneLine, NotchOverlayLayout.transcriptLineHeight + 2, accuracy: 0.5)
+
+        let threeLines = NotchOverlayLayout.transcriptViewportHeight(
+            finalized: String(repeating: "some dictated words ", count: 9),
+            volatile: "and more"
+        )
+        XCTAssertGreaterThan(threeLines, oneLine)
+        XCTAssertLessThanOrEqual(threeLines, NotchOverlayLayout.maxTranscriptHeight)
+
+        let long = String(repeating: "this is a long dictation that keeps going ", count: 40)
+        XCTAssertEqual(
+            NotchOverlayLayout.transcriptViewportHeight(finalized: long, volatile: ""),
+            NotchOverlayLayout.maxTranscriptHeight,
+            accuracy: 0.5
+        )
+        XCTAssertTrue(NotchOverlayLayout.transcriptOverflows(finalized: long, volatile: ""))
+        XCTAssertFalse(NotchOverlayLayout.transcriptOverflows(finalized: "short", volatile: ""))
+
+        let shortPill = NotchOverlayLayout.pillHeight(phase: .listening, finalized: "short", volatile: "", notchHeight: 32)
+        let longPill = NotchOverlayLayout.pillHeight(phase: .listening, finalized: long, volatile: "", notchHeight: 32)
+        XCTAssertGreaterThan(longPill, shortPill)
+
+        let metrics = NotchGeometry.metrics(screenFrame: CGRect(x: 0, y: 0, width: 1920, height: 1080), safeAreaTop: 0, auxiliaryTopLeftWidth: nil, auxiliaryTopRightWidth: nil)
+        let frame = NotchOverlayLayout.panelFrame(metrics: metrics, pillHeight: longPill)
+        XCTAssertEqual(frame.maxY, metrics.screenFrame.maxY, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(frame.height, longPill)
+        XCTAssertEqual(frame.midX, metrics.screenFrame.midX, accuracy: 1.0)
+    }
+
+    // MARK: Paste Mode & Required Permissions
+
+    func testPasteModeDefaultsToCopyUnlessAutoPasteEnabledAndTrusted() {
+        XCTAssertEqual(PasteModeSelector.mode(autoPasteEnabled: false, accessibilityGranted: false), .copy)
+        XCTAssertEqual(PasteModeSelector.mode(autoPasteEnabled: false, accessibilityGranted: true), .copy)
+        XCTAssertEqual(PasteModeSelector.mode(autoPasteEnabled: true, accessibilityGranted: false), .copy)
+        XCTAssertEqual(PasteModeSelector.mode(autoPasteEnabled: true, accessibilityGranted: true), .autoPaste)
+    }
+
+    func testRequiredPermissionsDependOnHotkeyAndAutoPaste() {
+        for hotkey in HotkeyOption.allCases {
+            XCTAssertEqual(
+                PermissionSnapshot.requiredPermissions(hotkey: hotkey, autoPasteEnabled: false),
+                [.microphone, .speechRecognition],
+                "\(hotkey) should not require Accessibility or Keyboard Monitoring by default"
+            )
+        }
+        XCTAssertEqual(
+            PermissionSnapshot.requiredPermissions(hotkey: .rightOption, autoPasteEnabled: true),
+            [.microphone, .speechRecognition, .accessibility]
+        )
+        XCTAssertTrue(HotkeyOption.allCases.contains(.optionSpace))
+        XCTAssertTrue(HotkeyOption.optionSpace.usesRegisteredHotkey)
+        XCTAssertFalse(HotkeyOption.rightOption.usesRegisteredHotkey)
+        XCTAssertEqual(HotkeyOption.optionSpace.carbonHotkey?.keyCode, UInt32(kVK_Space))
+
+        let snapshot = PermissionSnapshot(microphoneGranted: true, speechGranted: true, accessibilityGranted: false)
+        XCTAssertTrue(snapshot.allRequiredGranted(hotkey: .rightOption, autoPasteEnabled: false))
+        XCTAssertFalse(snapshot.allRequiredGranted(hotkey: .rightOption, autoPasteEnabled: true))
+        XCTAssertEqual(snapshot.missingRequired(hotkey: .rightOption, autoPasteEnabled: true), [.accessibility])
+    }
+
+    func testRegisteredHotkeyEdgesDriveHoldAndDoubleTap() {
+        var sm = PushToTalkStateMachine(hotkey: .optionSpace)
+        XCTAssertEqual(sm.handleRegisteredHotkey(isPressed: true, now: 1.0), .startRecording)
+        XCTAssertEqual(sm.handleRegisteredHotkey(isPressed: false, now: 1.6), .stopAndPaste)
+
+        var sm2 = PushToTalkStateMachine(hotkey: .optionSpace)
+        XCTAssertEqual(sm2.handleRegisteredHotkey(isPressed: true, now: 5.00), .startRecording)
+        XCTAssertEqual(sm2.handleRegisteredHotkey(isPressed: false, now: 5.08), .awaitSecondTap)
+        XCTAssertEqual(sm2.handleRegisteredHotkey(isPressed: true, now: 5.20), .lockHandsFree)
+        XCTAssertEqual(sm2.handleRegisteredHotkey(isPressed: false, now: 5.28), .ignore)
+        XCTAssertTrue(sm2.isHandsFreeLocked)
+        XCTAssertEqual(sm2.handleRegisteredHotkey(isPressed: true, now: 7.00), .stopAndPaste)
+        XCTAssertEqual(sm2.handleRegisteredHotkey(isPressed: false, now: 7.10), .ignore)
+        XCTAssertEqual(sm2.state, .idle)
+    }
+
+    @MainActor
+    func testCopyModeIsDefaultAndLeavesTextOnClipboard() async {
+        let engine = FakeSpeechEngine()
+        engine.transcriptToReturn = "copy me"
+        let inserter = FakeTextInserter()
+        let coordinator = AppCoordinator(
+            speechEngine: engine,
+            permissionProvider: FakePermissions(mic: true, speech: true, accessibility: false),
+            textInserter: inserter,
+            startHotkeyMonitor: false,
+            defaults: makeTestDefaults()
+        )
+        XCTAssertFalse(coordinator.autoPasteEnabled)
+
+        coordinator.beginDictation()
+        await coordinator.waitForIdle()
+        coordinator.endDictation()
+        await coordinator.waitForIdle()
+
+        XCTAssertEqual(inserter.copiedTexts, ["copy me"])
+        XCTAssertTrue(inserter.insertedTexts.isEmpty)
+        XCTAssertEqual(coordinator.panelController.model.phase, .copied("copy me"))
+    }
+
+    @MainActor
+    func testAutoPasteFallsBackToCopyWhenAccessibilityMissing() async {
+        let engine = FakeSpeechEngine()
+        engine.transcriptToReturn = "fallback"
+        let inserter = FakeTextInserter()
+        let defaults = makeTestDefaults()
+        defaults.set(true, forKey: AppCoordinator.autoPasteDefaultsKey)
+        let coordinator = AppCoordinator(
+            speechEngine: engine,
+            permissionProvider: FakePermissions(mic: true, speech: true, accessibility: false),
+            textInserter: inserter,
+            startHotkeyMonitor: false,
+            defaults: defaults
+        )
+        XCTAssertTrue(coordinator.autoPasteEnabled)
+
+        coordinator.beginDictation()
+        await coordinator.waitForIdle()
+        coordinator.endDictation()
+        await coordinator.waitForIdle()
+
+        XCTAssertTrue(inserter.insertedTexts.isEmpty, "must not synthesize ⌘V without Accessibility")
+        XCTAssertEqual(inserter.copiedTexts, ["fallback"])
+        XCTAssertEqual(coordinator.panelController.model.phase, .copied("fallback"))
+    }
+
+    @MainActor
+    func testSetupWindowDoesNotOpenWhenOnlyAccessibilityMissingAndAutoPasteOff() {
+        let perms = FakePermissions(micStatus: .granted, speechStatus: .granted, accessibility: false)
+        let model = PermissionsSetupModel(permissionProvider: perms, hotkey: .rightOption, autoPasteEnabled: false)
+        XCTAssertFalse(model.evaluateLaunchPresentation())
+        XCTAssertFalse(model.isVisible)
+        XCTAssertEqual(model.requiredPermissions, [.microphone, .speechRecognition])
+    }
+
+    @MainActor
+    func testSetupWindowOpensWhenAccessibilityMissingAndAutoPasteOn() {
+        let perms = FakePermissions(micStatus: .granted, speechStatus: .granted, accessibility: false)
+        let model = PermissionsSetupModel(permissionProvider: perms, hotkey: .rightOption, autoPasteEnabled: true)
+        XCTAssertTrue(model.evaluateLaunchPresentation())
+        XCTAssertEqual(model.requiredPermissions, [.microphone, .speechRecognition, .accessibility])
     }
 
     // MARK: Permissions Onboarding Window Logic
 
     @MainActor
     func testSetupWindowOpensOnceOnLaunchWhenAnyPermissionMissing() {
-        let perms = FakePermissions(micStatus: .granted, speechStatus: .granted, accessibility: false)
+        let perms = FakePermissions(micStatus: .granted, speechStatus: .denied, accessibility: false)
         let model = PermissionsSetupModel(permissionProvider: perms)
         var openCalls = 0
         model.onRequestOpenWindow = { openCalls += 1 }
@@ -569,7 +830,7 @@ final class TideTests: XCTestCase {
     @MainActor
     func testSetupWindowTransitionsToAllGrantedAndAutoCloses() async {
         let perms = FakePermissions(micStatus: .granted, speechStatus: .granted, accessibility: false)
-        let model = PermissionsSetupModel(permissionProvider: perms, autoCloseDelaySeconds: 0.08)
+        let model = PermissionsSetupModel(permissionProvider: perms, autoPasteEnabled: true, autoCloseDelaySeconds: 0.08)
         var closeCalls = 0
         model.onRequestCloseWindow = { closeCalls += 1 }
 
@@ -604,7 +865,8 @@ final class TideTests: XCTestCase {
             permissionProvider: perms,
             textInserter: inserter,
             startHotkeyMonitor: false,
-            autoPresentPermissionsOnLaunch: false
+            autoPresentPermissionsOnLaunch: false,
+            defaults: makeTestDefaults()
         )
 
         XCTAssertFalse(coordinator.permissionsSetupModel.isVisible)

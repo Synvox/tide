@@ -84,7 +84,6 @@ public struct LiveWaveformView: View {
                         )
                     )
                     .frame(width: 3, height: height)
-                    .animation(.easeOut(duration: 0.08), value: value)
             }
         }
         .frame(height: 28)
@@ -104,20 +103,16 @@ public struct NotchOverlayView: View {
     }
 
     private var targetWidth: CGFloat {
-        isExpanded ? 432 : model.metrics.notchWidth + 24
+        isExpanded ? NotchOverlayLayout.expandedWidth : model.metrics.notchWidth + 24
     }
 
     private var targetHeight: CGFloat {
-        switch model.phase {
-        case .hidden:
-            return model.metrics.notchHeight
-        case .starting, .listening, .finalizing, .downloadingModel:
-            return hasTranscript ? 124 : 96
-        case .inserted:
-            return 84
-        case .permissionRequired, .error:
-            return 108
-        }
+        NotchOverlayLayout.pillHeight(
+            phase: model.phase,
+            finalized: model.finalizedTranscript,
+            volatile: model.volatileTranscript,
+            notchHeight: model.metrics.notchHeight
+        )
     }
 
     private var hasTranscript: Bool {
@@ -159,7 +154,7 @@ public struct NotchOverlayView: View {
             .frame(width: targetWidth, height: targetHeight)
             .opacity(isExpanded ? 1.0 : 0.0)
             .animation(.spring(response: 0.34, dampingFraction: 0.80), value: isExpanded)
-            .animation(.spring(response: 0.28, dampingFraction: 0.84), value: targetHeight)
+            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: targetHeight)
 
             Spacer(minLength: 0)
         }
@@ -244,6 +239,24 @@ public struct NotchOverlayView: View {
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.top, 4)
 
+            case .copied(let preview):
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "doc.on.clipboard.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.56, green: 0.80, blue: 1.0))
+                        Text("Copied — press ⌘V to paste")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.95))
+                    }
+                    Text(preview)
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(.white.opacity(0.68))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
             case .inserted(let preview):
                 Text(preview)
                     .font(.system(size: 12.5, weight: .medium))
@@ -280,24 +293,10 @@ public struct NotchOverlayView: View {
     }
 
     private var transcriptLine: some View {
-        Group {
-            if !model.finalizedTranscript.isEmpty && !model.volatileTranscript.isEmpty {
-                (Text(model.finalizedTranscript + " ")
-                    .foregroundColor(.white)
-                 + Text(model.volatileTranscript)
-                    .foregroundColor(.white.opacity(0.62)))
-            } else if !model.finalizedTranscript.isEmpty {
-                Text(model.finalizedTranscript)
-                    .foregroundColor(.white)
-            } else {
-                Text(model.volatileTranscript)
-                    .foregroundColor(.white.opacity(0.72))
-            }
-        }
-        .font(.system(size: 13.5, weight: .regular))
-        .lineLimit(2)
-        .truncationMode(.head)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        TranscriptPreview(
+            finalized: model.finalizedTranscript,
+            volatile: model.volatileTranscript
+        )
     }
 
     @ViewBuilder
@@ -313,7 +312,7 @@ public struct NotchOverlayView: View {
             Circle()
                 .fill(Color.orange)
                 .frame(width: 8, height: 8)
-        case .inserted:
+        case .inserted, .copied:
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Color.green)
@@ -333,9 +332,72 @@ public struct NotchOverlayView: View {
         case .finalizing: return "Transcribing…"
         case .downloadingModel: return "Downloading Model"
         case .inserted: return "Inserted"
+        case .copied: return "Copied"
         case .permissionRequired: return "Permissions Required"
         case .error: return "Dictation Error"
         case .hidden: return ""
+        }
+    }
+}
+
+/// Multi-line live transcript. Shows up to ~6 lines, grows with the text, and once the
+/// text is longer it keeps the newest words visible at the bottom and fades the top edge.
+private struct TranscriptPreview: View {
+    let finalized: String
+    let volatile: String
+
+    private var viewportHeight: CGFloat {
+        NotchOverlayLayout.transcriptViewportHeight(finalized: finalized, volatile: volatile)
+    }
+
+    private var overflows: Bool {
+        NotchOverlayLayout.transcriptOverflows(finalized: finalized, volatile: volatile)
+    }
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            styledText
+                .font(.system(size: NotchOverlayLayout.transcriptFontSize, weight: .regular))
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .defaultScrollAnchor(.bottom)
+        .scrollDisabled(true)
+        .frame(height: viewportHeight, alignment: .bottom)
+        .clipped()
+        .mask(
+            LinearGradient(
+                stops: overflows
+                    ? [
+                        .init(color: .clear, location: 0),
+                        .init(color: .black.opacity(0.55), location: 0.12),
+                        .init(color: .black, location: 0.32),
+                        .init(color: .black, location: 1)
+                    ]
+                    : [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: 1)
+                    ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: viewportHeight)
+    }
+
+    private var styledText: Text {
+        if !finalized.isEmpty && !volatile.isEmpty {
+            return Text(finalized + " ")
+                .foregroundColor(.white)
+                + Text(volatile)
+                .foregroundColor(.white.opacity(0.58))
+        } else if !finalized.isEmpty {
+            return Text(finalized)
+                .foregroundColor(.white)
+        } else {
+            return Text(volatile)
+                .foregroundColor(.white.opacity(0.68))
         }
     }
 }

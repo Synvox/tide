@@ -57,7 +57,7 @@ public struct PermissionsSetupView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Set up Tide")
                     .font(.title2.weight(.semibold))
-                Text("Enable these macOS permissions to dictate and paste at your cursor.")
+                Text(model.autoPasteEnabled ? "Tide needs these to hear you, turn speech into text, and paste it for you." : "Tide needs these to hear you and turn your speech into text. Nothing else is required.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -66,47 +66,15 @@ public struct PermissionsSetupView: View {
     }
 
     private var permissionList: some View {
-        VStack(spacing: 0) {
-            PermissionRowView(
-                symbolName: "mic.fill",
-                title: "Microphone",
-                subtitle: "Hear your voice only while you are dictating.",
-                hint: nil,
-                isGranted: model.snapshot.microphoneGranted,
-                buttonTitle: model.snapshot.microphoneStatus == .notDetermined ? "Allow" : "Open Settings",
-                isProminent: model.snapshot.microphoneStatus == .notDetermined,
-                action: { model.handleMicrophoneAction() }
-            )
-
-            Divider()
-                .padding(.leading, 52)
-
-            PermissionRowView(
-                symbolName: "waveform.and.mic",
-                title: "Speech Recognition",
-                subtitle: "Transcribe your voice privately on this Mac.",
-                hint: nil,
-                isGranted: model.snapshot.speechGranted,
-                buttonTitle: model.snapshot.speechStatus == .notDetermined ? "Allow" : "Open Settings",
-                isProminent: model.snapshot.speechStatus == .notDetermined,
-                action: { model.handleSpeechAction() }
-            )
-
-            Divider()
-                .padding(.leading, 52)
-
-            PermissionRowView(
-                symbolName: "hand.raised.fill",
-                title: "Accessibility",
-                subtitle: "Paste transcribed text wherever your cursor is.",
-                hint: model.snapshot.accessibilityGranted
-                    ? nil
-                    : "Turn on Tide in the list (you may need to click + and add it from ~/Applications).",
-                isGranted: model.snapshot.accessibilityGranted,
-                buttonTitle: "Open Settings",
-                isProminent: false,
-                action: { model.handleAccessibilityAction() }
-            )
+        let required = model.requiredPermissions
+        return VStack(spacing: 0) {
+            ForEach(Array(required.enumerated()), id: \.element.rawValue) { index, permission in
+                if index > 0 {
+                    Divider()
+                        .padding(.leading, 52)
+                }
+                row(for: permission)
+            }
         }
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -116,6 +84,60 @@ public struct PermissionsSetupView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
         )
+    }
+
+    @ViewBuilder
+    private func row(for permission: RequiredPermission) -> some View {
+        switch permission {
+        case .microphone:
+            PermissionRowView(
+                symbolName: "mic.fill",
+                title: "Microphone",
+                subtitle: "Lets Tide hear your voice, only while you are dictating.",
+                hint: nil,
+                isGranted: model.snapshot.microphoneGranted,
+                buttonTitle: model.snapshot.microphoneStatus == .notDetermined ? "Allow" : "Open Settings",
+                isProminent: model.snapshot.microphoneStatus == .notDetermined,
+                action: { model.handleMicrophoneAction() }
+            )
+        case .speechRecognition:
+            PermissionRowView(
+                symbolName: "waveform.and.mic",
+                title: "Speech Recognition",
+                subtitle: "Lets your Mac turn your voice into text. It all happens on this Mac.",
+                hint: nil,
+                isGranted: model.snapshot.speechGranted,
+                buttonTitle: model.snapshot.speechStatus == .notDetermined ? "Allow" : "Open Settings",
+                isProminent: model.snapshot.speechStatus == .notDetermined,
+                action: { model.handleSpeechAction() }
+            )
+        case .keyboardMonitoring:
+            PermissionRowView(
+                symbolName: "keyboard",
+                title: "Keyboard Monitoring",
+                subtitle: "Lets Tide notice when you hold \(model.hotkeyName) while you are using another app.",
+                hint: model.snapshot.inputMonitoringGranted
+                    ? nil
+                    : "Turn on Tide under Input Monitoring. macOS may ask you to quit and reopen Tide.",
+                isGranted: model.snapshot.inputMonitoringGranted,
+                buttonTitle: "Open Settings",
+                isProminent: false,
+                action: { model.handleKeyboardMonitoringAction() }
+            )
+        case .accessibility:
+            PermissionRowView(
+                symbolName: "hand.raised.fill",
+                title: "Accessibility",
+                subtitle: "Only needed because Auto-paste is on: it lets Tide press ⌘V for you.",
+                hint: model.snapshot.accessibilityGranted
+                    ? nil
+                    : "Turn on Tide in the list. You can turn Auto-paste off in the menu bar to skip this.",
+                isGranted: model.snapshot.accessibilityGranted,
+                buttonTitle: "Open Settings",
+                isProminent: false,
+                action: { model.handleAccessibilityAction() }
+            )
+        }
     }
 
     private var allGrantedContent: some View {
@@ -155,7 +177,7 @@ public struct PermissionsSetupView: View {
 
     private var footer: some View {
         HStack(alignment: .center, spacing: 12) {
-            Text("Hold \(model.hotkeyName) to dictate and paste on release · Double-press for hands-free · Esc cancels")
+            Text("Hold \(model.hotkeyName) to dictate and \(model.autoPasteEnabled ? "paste" : "copy") on release · Double-press for hands-free · Esc cancels")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

@@ -1,16 +1,24 @@
 # Tide
 
-Tide is a native Swift menu bar app for macOS that turns your voice into text. Hold a key, speak, and when you let go the transcript is pasted wherever your cursor is. While you talk, a black panel grows out of the notch and shows a live waveform and the words as they are recognized.
+Tide is a native Swift menu bar app for macOS that turns your voice into text. Hold a key, speak, and when you let go the transcript is copied to the clipboard, ready to paste with ⌘V. While you talk, a black panel grows out of the notch and shows a live waveform and several lines of the words as they are recognized.
 
 Speech-to-text runs on your Mac. On macOS 26 and later Tide uses Apple's SpeechAnalyzer; on earlier versions it falls back to on-device SFSpeechRecognizer. Audio is never sent to a server.
 
 ## Using Tide
 
-- **Hold to dictate.** Hold **Right Option**, speak, and release. Tide pastes the text and the notch closes.
-- **Hands-free.** Double-press the key quickly to lock recording on. Press it again to paste and close.
+- **Hold to dictate.** Hold **Right Option**, speak, and release. Tide copies the text and the notch shows “Copied — press ⌘V to paste” before it closes.
+- **Hands-free.** Double-press the key quickly to lock recording on. Press it again to copy and close.
 - **Cancel.** Press **Esc** during hands-free recording to stop without pasting. A single quick tap does nothing.
 
-The default key is Right Option. You can pick Left Option, either Option key, Right Command, or Fn/Globe from the menu bar menu. In hands-free mode the notch shows a small lock icon.
+The default key is Right Option. You can pick Left Option, either Option key, Right Command, Fn/Globe, or **Option + Space** from the menu bar menu.
+
+## Copying and pasting
+
+By default Tide uses **Copy mode**: when you finish dictating, the text is placed on the clipboard (replacing what was there) and the notch says “Copied — press ⌘V to paste”, with the start of the text, for about 2 seconds. This needs no Accessibility permission.
+
+If you would rather have Tide paste for you, turn on **Auto-paste (requires Accessibility)** in the menu bar menu. Auto-paste presses ⌘V in the front app and then restores your previous clipboard. It only works when Accessibility is granted; if it isn't, Tide falls back to Copy mode and shows the ⌘V hint.
+
+In hands-free mode the notch shows a small lock icon.
 
 ## Privacy
 
@@ -40,8 +48,11 @@ The project uses automatic signing. Set `DEVELOPMENT_TEAM` in `project.yml` to y
 
 ## Permissions
 
-Tide needs three permissions, which you can grant in System Settings under Privacy & Security. When you launch Tide with any permission missing, a setup window opens automatically to walk you through enabling them (and closes once all three are granted). You can reopen it anytime from the menu bar via **Set Up Permissions…**.
+Tide needs **Microphone** and **Speech Recognition**. It does not need Accessibility unless you turn on Auto-paste.
 
-- **Microphone**, to hear you while you dictate.
+When you launch Tide with a required permission missing, a setup window opens automatically and walks you through enabling it. It closes once everything required is granted, and you can reopen it anytime from the menu bar via **Set Up Permissions…**.
+
+- **Microphone**, to hear you while you dictate. The microphone is only open while you are dictating.
 - **Speech Recognition**, for on-device transcription.
-- **Accessibility**, to paste the text at your cursor. Without it, Tide copies the text to the clipboard instead.
+- **Keyboard Monitoring** (Input Monitoring), only if the selected hotkey needs it. Right Option and the other modifier keys are detected with a listen-only event tap that watches modifier changes, and Option + Space is a registered system hotkey. Neither needs Accessibility, and on macOS 27.3 neither needs Input Monitoring, so this row is not shown for any current hotkey.
+- **Accessibility**, only if **Auto-paste** is turned on. macOS describes this permission as letting an app control your Mac, which is why Copy mode is the default.

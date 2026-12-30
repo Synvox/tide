@@ -1,7 +1,9 @@
 import AppKit
 import ApplicationServices
 import AVFoundation
+import CoreGraphics
 import Foundation
+import IOKit.hid
 import Speech
 
 public enum PermissionStatus: Equatable, Sendable {
@@ -10,10 +12,29 @@ public enum PermissionStatus: Equatable, Sendable {
     case denied
 }
 
+/// A permission Tide may need. Which ones are required depends on the selected hotkey
+/// and whether auto-paste is enabled.
+public enum RequiredPermission: String, CaseIterable, Sendable, Equatable {
+    case microphone
+    case speechRecognition
+    case keyboardMonitoring
+    case accessibility
+
+    public var displayName: String {
+        switch self {
+        case .microphone: return "Microphone"
+        case .speechRecognition: return "Speech Recognition"
+        case .keyboardMonitoring: return "Keyboard Monitoring"
+        case .accessibility: return "Accessibility"
+        }
+    }
+}
+
 public struct PermissionSnapshot: Equatable, Sendable {
     public let microphoneStatus: PermissionStatus
     public let speechStatus: PermissionStatus
     public let accessibilityGranted: Bool
+    public let inputMonitoringStatus: PermissionStatus
 
     public var microphoneGranted: Bool {
         microphoneStatus == .granted
@@ -23,32 +44,81 @@ public struct PermissionSnapshot: Equatable, Sendable {
         speechStatus == .granted
     }
 
+    public var inputMonitoringGranted: Bool {
+        inputMonitoringStatus == .granted
+    }
+
     public init(
         microphoneStatus: PermissionStatus,
         speechStatus: PermissionStatus,
-        accessibilityGranted: Bool
+        accessibilityGranted: Bool,
+        inputMonitoringStatus: PermissionStatus = .notDetermined
     ) {
         self.microphoneStatus = microphoneStatus
         self.speechStatus = speechStatus
         self.accessibilityGranted = accessibilityGranted
+        self.inputMonitoringStatus = inputMonitoringStatus
     }
 
-    public init(microphoneGranted: Bool, speechGranted: Bool, accessibilityGranted: Bool) {
+    public init(
+        microphoneGranted: Bool,
+        speechGranted: Bool,
+        accessibilityGranted: Bool,
+        inputMonitoringGranted: Bool = false
+    ) {
         self.microphoneStatus = microphoneGranted ? .granted : .denied
         self.speechStatus = speechGranted ? .granted : .denied
         self.accessibilityGranted = accessibilityGranted
+        self.inputMonitoringStatus = inputMonitoringGranted ? .granted : .denied
     }
 
-    public var allGranted: Bool {
-        microphoneGranted && speechGranted && accessibilityGranted
+    public func isGranted(_ permission: RequiredPermission) -> Bool {
+        switch permission {
+        case .microphone: return microphoneGranted
+        case .speechRecognition: return speechGranted
+        case .keyboardMonitoring: return inputMonitoringGranted
+        case .accessibility: return accessibilityGranted
+        }
     }
 
+    /// The permissions Tide needs for the current configuration.
+    /// Microphone and Speech Recognition are always required. Keyboard Monitoring (Input
+    /// Monitoring) is only required for hotkeys that listen to global modifier keys, and
+    /// Accessibility only when auto-paste is turned on.
+    public static func requiredPermissions(
+        hotkey: HotkeyOption,
+        autoPasteEnabled: Bool
+    ) -> [RequiredPermission] {
+        var required: [RequiredPermission] = [.microphone, .speechRecognition]
+        if hotkey.requiresKeyboardMonitoring {
+            required.append(.keyboardMonitoring)
+        }
+        if autoPasteEnabled {
+            required.append(.accessibility)
+        }
+        return required
+    }
+
+    public func missingRequired(hotkey: HotkeyOption, autoPasteEnabled: Bool) -> [RequiredPermission] {
+        Self.requiredPermissions(hotkey: hotkey, autoPasteEnabled: autoPasteEnabled)
+            .filter { !isGranted($0) }
+    }
+
+    public func allRequiredGranted(hotkey: HotkeyOption, autoPasteEnabled: Bool) -> Bool {
+        missingRequired(hotkey: hotkey, autoPasteEnabled: autoPasteEnabled).isEmpty
+    }
+
+    /// Names of missing dictation permissions (microphone / speech), used by the notch message.
     public var missingNames: [String] {
         var missing: [String] = []
         if !microphoneGranted { missing.append("Microphone") }
         if !speechGranted { missing.append("Speech Recognition") }
-        if !accessibilityGranted { missing.append("Accessibility") }
         return missing
+    }
+
+    /// Permissions needed to start dictation itself (the microphone and speech model).
+    public var canDictate: Bool {
+        microphoneGranted && speechGranted
     }
 }
 
@@ -56,6 +126,7 @@ public enum PermissionPane: String, Sendable {
     case microphone = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
     case speechRecognition = "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition"
     case accessibility = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+    case inputMonitoring = "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
 }
 
 @MainActor
@@ -65,6 +136,7 @@ public protocol PermissionProviding: AnyObject {
     func requestMicrophoneIfNeeded() async -> Bool
     func requestSpeechRecognitionIfNeeded() async -> Bool
     func promptAccessibility()
+    func requestInputMonitoring()
     func openSystemSettings(_ pane: PermissionPane)
 }
 
@@ -101,11 +173,25 @@ public final class PermissionsManager: ObservableObject, PermissionProviding {
             speechStatus = .denied
         }
 
-        let ax = AXIsProcessTrusted()
+        let listenStatus: PermissionStatus
+        if CGPreflightListenEventAccess() {
+            listenStatus = .granted
+        } else {
+            switch IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) {
+            case kIOHIDAccessTypeGranted:
+                listenStatus = .granted
+            case kIOHIDAccessTypeDenied:
+                listenStatus = .denied
+            default:
+                listenStatus = .notDetermined
+            }
+        }
+
         return PermissionSnapshot(
             microphoneStatus: micStatus,
             speechStatus: speechStatus,
-            accessibilityGranted: ax
+            accessibilityGranted: AXIsProcessTrusted(),
+            inputMonitoringStatus: listenStatus
         )
     }
 
@@ -152,6 +238,14 @@ public final class PermissionsManager: ObservableObject, PermissionProviding {
     public func promptAccessibility() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
+        refresh()
+    }
+
+    /// Asks macOS for Input Monitoring. Never asks for Accessibility.
+    public func requestInputMonitoring() {
+        if !CGPreflightListenEventAccess() {
+            _ = CGRequestListenEventAccess()
+        }
         refresh()
     }
 

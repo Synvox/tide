@@ -6,6 +6,8 @@ public final class PermissionsSetupModel: ObservableObject {
     @Published public private(set) var isVisible: Bool = false
     @Published public private(set) var isAllGrantedCelebration: Bool = false
     @Published public var hotkeyName: String
+    @Published public private(set) var hotkey: HotkeyOption
+    @Published public private(set) var autoPasteEnabled: Bool
 
     public private(set) var hasEvaluatedLaunchPresentation: Bool = false
 
@@ -19,13 +21,36 @@ public final class PermissionsSetupModel: ObservableObject {
 
     public init(
         permissionProvider: any PermissionProviding,
-        hotkeyName: String = "Right Option",
+        hotkey: HotkeyOption = .rightOption,
+        autoPasteEnabled: Bool = false,
         autoCloseDelaySeconds: TimeInterval = 2.0
     ) {
         self.permissionProvider = permissionProvider
-        self.hotkeyName = hotkeyName
+        self.hotkey = hotkey
+        self.hotkeyName = hotkey.plainName
+        self.autoPasteEnabled = autoPasteEnabled
         self.autoCloseDelaySeconds = autoCloseDelaySeconds
         self.snapshot = permissionProvider.snapshot
+    }
+
+    /// Permissions required for the current hotkey and paste mode.
+    public var requiredPermissions: [RequiredPermission] {
+        PermissionSnapshot.requiredPermissions(hotkey: hotkey, autoPasteEnabled: autoPasteEnabled)
+    }
+
+    public var missingRequiredPermissions: [RequiredPermission] {
+        snapshot.missingRequired(hotkey: hotkey, autoPasteEnabled: autoPasteEnabled)
+    }
+
+    public var allRequiredGranted: Bool {
+        snapshot.allRequiredGranted(hotkey: hotkey, autoPasteEnabled: autoPasteEnabled)
+    }
+
+    public func updateConfiguration(hotkey: HotkeyOption, autoPasteEnabled: Bool) {
+        self.hotkey = hotkey
+        self.hotkeyName = hotkey.plainName
+        self.autoPasteEnabled = autoPasteEnabled
+        refreshStatus()
     }
 
     /// Evaluates whether to present the setup window automatically on app launch.
@@ -38,7 +63,7 @@ public final class PermissionsSetupModel: ObservableObject {
         permissionProvider.refresh()
         snapshot = permissionProvider.snapshot
 
-        guard !snapshot.allGranted else { return false }
+        guard !allRequiredGranted else { return false }
         present()
         return true
     }
@@ -50,8 +75,8 @@ public final class PermissionsSetupModel: ObservableObject {
 
         permissionProvider.refresh()
         snapshot = permissionProvider.snapshot
-        openedWithMissingPermissions = !snapshot.allGranted
-        isAllGrantedCelebration = snapshot.allGranted
+        openedWithMissingPermissions = !allRequiredGranted
+        isAllGrantedCelebration = allRequiredGranted
         isVisible = true
         onRequestOpenWindow?()
     }
@@ -64,7 +89,7 @@ public final class PermissionsSetupModel: ObservableObject {
 
         guard isVisible else { return }
 
-        if updated.allGranted {
+        if allRequiredGranted {
             if !isAllGrantedCelebration {
                 isAllGrantedCelebration = true
             }
@@ -127,6 +152,15 @@ public final class PermissionsSetupModel: ObservableObject {
         }
     }
 
+    public func handleKeyboardMonitoringAction() {
+        permissionProvider.refresh()
+        if permissionProvider.snapshot.inputMonitoringStatus == .notDetermined {
+            permissionProvider.requestInputMonitoring()
+        }
+        permissionProvider.openSystemSettings(.inputMonitoring)
+        refreshStatus()
+    }
+
     public func handleAccessibilityAction() {
         permissionProvider.promptAccessibility()
         permissionProvider.openSystemSettings(.accessibility)
@@ -139,7 +173,7 @@ public final class PermissionsSetupModel: ObservableObject {
         autoCloseTask = Task { @MainActor [weak self] in
             let nanos = UInt64(max(0, delay) * 1_000_000_000)
             try? await Task.sleep(nanoseconds: nanos)
-            guard !Task.isCancelled, let self, self.isVisible, self.snapshot.allGranted else { return }
+            guard !Task.isCancelled, let self, self.isVisible, self.allRequiredGranted else { return }
             self.dismiss()
         }
     }

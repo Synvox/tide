@@ -8,6 +8,7 @@ public enum HotkeyOption: String, CaseIterable, Identifiable, Codable, Sendable 
     case eitherOption
     case rightCommand
     case fnGlobe
+    case optionSpace
 
     public var id: String { rawValue }
 
@@ -18,6 +19,7 @@ public enum HotkeyOption: String, CaseIterable, Identifiable, Codable, Sendable 
         case .eitherOption: return "Either Option (⌥)"
         case .rightCommand: return "Right Command (⌘)"
         case .fnGlobe: return "Fn / Globe (🌐)"
+        case .optionSpace: return "Option + Space (⌥ Space)"
         }
     }
 
@@ -28,6 +30,7 @@ public enum HotkeyOption: String, CaseIterable, Identifiable, Codable, Sendable 
         case .eitherOption: return "Option"
         case .rightCommand: return "Right Command"
         case .fnGlobe: return "Fn / Globe"
+        case .optionSpace: return "Option + Space"
         }
     }
 
@@ -38,6 +41,7 @@ public enum HotkeyOption: String, CaseIterable, Identifiable, Codable, Sendable 
         case .eitherOption: return "⌥ Option"
         case .rightCommand: return "Right ⌘"
         case .fnGlobe: return "Fn"
+        case .optionSpace: return "⌥ Space"
         }
     }
 
@@ -48,6 +52,7 @@ public enum HotkeyOption: String, CaseIterable, Identifiable, Codable, Sendable 
         case .eitherOption: return [UInt16(kVK_Option), UInt16(kVK_RightOption)]
         case .rightCommand: return [UInt16(kVK_RightCommand)]
         case .fnGlobe: return [UInt16(kVK_Function)]
+        case .optionSpace: return [UInt16(kVK_Space)]
         }
     }
 
@@ -56,6 +61,7 @@ public enum HotkeyOption: String, CaseIterable, Identifiable, Codable, Sendable 
         case .rightOption, .leftOption, .eitherOption: return .maskAlternate
         case .rightCommand: return .maskCommand
         case .fnGlobe: return .maskSecondaryFn
+        case .optionSpace: return .maskAlternate
         }
     }
 
@@ -68,7 +74,31 @@ public enum HotkeyOption: String, CaseIterable, Identifiable, Codable, Sendable 
             return [.maskAlternate, .maskControl, .maskShift]
         case .fnGlobe:
             return [.maskCommand, .maskAlternate, .maskControl]
+        case .optionSpace:
+            return [.maskCommand, .maskControl]
         }
+    }
+
+    /// True when this hotkey is a key combination registered with Carbon RegisterEventHotKey,
+    /// which needs no permission. Modifier-only hotkeys must observe global flagsChanged events.
+    public var usesRegisteredHotkey: Bool {
+        self == .optionSpace
+    }
+
+    /// Carbon key code and modifier mask for registered hotkeys.
+    public var carbonHotkey: (keyCode: UInt32, modifiers: UInt32)? {
+        switch self {
+        case .optionSpace: return (UInt32(kVK_Space), UInt32(optionKey))
+        default: return nil
+        }
+    }
+
+    /// Whether this hotkey needs Input Monitoring ("Keyboard Monitoring").
+    /// Modifier-only detection uses a listen-only event tap on flagsChanged. On macOS 27.3
+    /// flagsChanged events are delivered to listen-only taps without Input Monitoring, and
+    /// registered Carbon hotkeys never need it, so no current hotkey requires it.
+    public var requiresKeyboardMonitoring: Bool {
+        false
     }
 }
 
@@ -203,6 +233,16 @@ public struct PushToTalkStateMachine: Sendable {
             }
             return .ignore
         }
+    }
+
+    /// Press/release edges from a registered (Carbon) hotkey, fed through the same state machine.
+    public mutating func handleRegisteredHotkey(
+        isPressed: Bool,
+        now: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> PushToTalkAction {
+        let keyCode = hotkey.keyCodes.first ?? UInt16(kVK_Space)
+        let flags: CGEventFlags = isPressed ? hotkey.requiredFlag : []
+        return handleFlagsChanged(keyCode: keyCode, flags: flags, now: now)
     }
 
     public mutating func handleDoubleTapTimeout(

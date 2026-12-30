@@ -12,13 +12,27 @@ public enum DictationSessionState: Equatable, Sendable {
 @MainActor
 public final class AppCoordinator: ObservableObject {
     private static let hotkeyDefaultsKey = "Tide.selectedHotkey"
+    public static let autoPasteDefaultsKey = "Tide.autoPasteEnabled"
+    private let defaults: UserDefaults
+
+    /// When false (default) finished text is copied to the clipboard and the notch says
+    /// "Copied — press ⌘V to paste". When true Tide synthesizes ⌘V, which needs Accessibility.
+    @Published public var autoPasteEnabled: Bool {
+        didSet {
+            defaults.set(autoPasteEnabled, forKey: Self.autoPasteDefaultsKey)
+            permissionsSetupModel.updateConfiguration(hotkey: selectedHotkey, autoPasteEnabled: autoPasteEnabled)
+            if autoPasteEnabled && !permissionProvider.snapshot.accessibilityGranted {
+                permissionProvider.promptAccessibility()
+            }
+        }
+    }
 
     @Published public var selectedHotkey: HotkeyOption {
         didSet {
             UserDefaults.standard.set(selectedHotkey.rawValue, forKey: Self.hotkeyDefaultsKey)
             hotkeyMonitor.updateHotkey(selectedHotkey)
             panelController.model.hotkeyBadge = selectedHotkey.shortBadge
-            permissionsSetupModel.hotkeyName = selectedHotkey.plainName
+            permissionsSetupModel.updateConfiguration(hotkey: selectedHotkey, autoPasteEnabled: autoPasteEnabled)
         }
     }
 
@@ -57,18 +71,22 @@ public final class AppCoordinator: ObservableObject {
         textInserter: (any TextInserting)? = nil,
         panelController: NotchPanelController? = nil,
         startHotkeyMonitor: Bool = true,
-        autoPresentPermissionsOnLaunch: Bool? = nil
+        autoPresentPermissionsOnLaunch: Bool? = nil,
+        defaults: UserDefaults = .standard
     ) {
         let savedHotkey = UserDefaults.standard.string(forKey: Self.hotkeyDefaultsKey)
             .flatMap(HotkeyOption.init(rawValue:)) ?? .rightOption
+        self.defaults = defaults
         self.selectedHotkey = savedHotkey
+        self.autoPasteEnabled = defaults.bool(forKey: Self.autoPasteDefaultsKey)
         let defaultPermissions = PermissionsManager()
         let resolvedPermissions = permissionProvider ?? defaultPermissions
         self.permissions = defaultPermissions
         self.permissionProvider = resolvedPermissions
         let setupModel = PermissionsSetupModel(
             permissionProvider: resolvedPermissions,
-            hotkeyName: savedHotkey.plainName
+            hotkey: savedHotkey,
+            autoPasteEnabled: defaults.bool(forKey: Self.autoPasteDefaultsKey)
         )
         self.permissionsSetupModel = setupModel
         let isRunningTests = NSClassFromString("XCTestCase") != nil
@@ -142,13 +160,10 @@ public final class AppCoordinator: ObservableObject {
         statusSummary = "Previewing Overlay"
         panelController.model.applyDemoState()
         demoTimer?.invalidate()
-        demoTimer = Timer.scheduledTimer(withTimeInterval: 0.09, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.isDemoPreviewActive else { return }
-                self.demoTick += 0.35
-                let wave = 0.42 + 0.35 * sin(self.demoTick) + 0.18 * cos(self.demoTick * 2.3)
-                self.panelController.model.pushAudioLevel(CGFloat(max(0.08, min(0.95, wave))))
-            }
+        demoTimer = nil
+        // Animated synthetic waveform driven at display rate. Never touches the microphone.
+        panelController.model.startLevelDisplay { t in
+            NotchOverlayModel.demoLevel(at: t + 28.0 / 60.0)
         }
     }
 
@@ -159,6 +174,7 @@ public final class AppCoordinator: ObservableObject {
         statusSummary = "Ready"
         panelController.model.isHandsFree = false
         panelController.model.phase = .hidden
+        panelController.model.stopLevelDisplay()
         panelController.model.resetWaveform()
     }
 
@@ -191,6 +207,7 @@ public final class AppCoordinator: ObservableObject {
         panelController.model.volatileTranscript = ""
         panelController.model.resetWaveform()
         panelController.model.phase = .starting
+        panelController.model.startLevelDisplay()
 
         activeSessionTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -310,6 +327,7 @@ public final class AppCoordinator: ObservableObject {
             hotkeyMonitor.resetState()
             statusSummary = "Permissions needed"
             panelController.model.phase = .permissionRequired(missing)
+            panelController.model.stopLevelDisplay()
             scheduleAutoDismiss(after: 4.5)
             openPermissionsSetup()
             return
@@ -324,11 +342,9 @@ public final class AppCoordinator: ObservableObject {
                         self.panelController.model.volatileTranscript = update.volatile
                     }
                 },
-                onAudioLevel: { [weak self] level in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.isOwningSession(sessionID) else { return }
-                        self.panelController.model.pushAudioLevel(level)
-                    }
+                onAudioLevel: { [weak mailbox = panelController.model.levelMailbox] level in
+                    // Audio thread: just store the level. The main thread drains it once per frame.
+                    mailbox?.submit(Float(level))
                 },
                 onStatus: { [weak self] status in
                     Task { @MainActor [weak self] in
@@ -374,6 +390,7 @@ public final class AppCoordinator: ObservableObject {
                 isHandsFreeLocked = false
                 panelController.model.isHandsFree = false
                 panelController.model.phase = .hidden
+                panelController.model.stopLevelDisplay()
                 statusSummary = "Ready"
             }
         } catch {
@@ -387,6 +404,7 @@ public final class AppCoordinator: ObservableObject {
                 hotkeyMonitor.resetState()
                 statusSummary = "Error"
                 panelController.model.phase = .error(error.localizedDescription)
+                panelController.model.stopLevelDisplay()
                 scheduleAutoDismiss(after: 3.5)
             }
         }
@@ -407,21 +425,30 @@ public final class AppCoordinator: ObservableObject {
             }
 
             lastTranscript = trimmed
-            let pasted = textInserter.insertAtCursor(trimmed)
-            if pasted {
+            permissionProvider.refresh()
+            let mode = PasteModeSelector.mode(
+                autoPasteEnabled: autoPasteEnabled,
+                accessibilityGranted: permissionProvider.snapshot.accessibilityGranted
+            )
+            switch mode {
+            case .autoPaste:
+                if textInserter.insertAtCursor(trimmed) {
+                    finishStoppingSession(
+                        sessionID: sessionID,
+                        nextPhase: .inserted(trimmed),
+                        nextStatus: "Ready",
+                        autoDismissAfter: 1.0
+                    )
+                    return
+                }
+                fallthrough
+            case .copy:
+                textInserter.copyToPasteboard(trimmed)
                 finishStoppingSession(
                     sessionID: sessionID,
-                    nextPhase: .inserted(trimmed),
-                    nextStatus: "Ready",
-                    autoDismissAfter: 1.0
-                )
-            } else {
-                permissionProvider.refresh()
-                finishStoppingSession(
-                    sessionID: sessionID,
-                    nextPhase: .permissionRequired(["Accessibility (text copied to clipboard)"]),
-                    nextStatus: "Copied (enable Accessibility to auto-paste)",
-                    autoDismissAfter: 4.0
+                    nextPhase: .copied(trimmed),
+                    nextStatus: "Copied — press ⌘V to paste",
+                    autoDismissAfter: 1.8
                 )
             }
         } catch {
@@ -451,6 +478,7 @@ public final class AppCoordinator: ObservableObject {
         panelController.model.isHandsFree = false
         statusSummary = nextStatus
         panelController.model.phase = nextPhase
+        panelController.model.stopLevelDisplay()
         if let autoDismissAfter {
             scheduleAutoDismiss(after: autoDismissAfter)
         }

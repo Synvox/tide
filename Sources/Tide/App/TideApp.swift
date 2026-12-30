@@ -26,6 +26,8 @@ struct MenuBarContentView: View {
             .font(.caption)
         Text("Hold \(coordinator.selectedHotkey.shortBadge) or double-tap for hands-free")
             .font(.caption)
+        Text(coordinator.autoPasteEnabled ? "Release to paste at your cursor" : "Release to copy, then press ⌘V to paste")
+            .font(.caption)
 
         Divider()
 
@@ -45,6 +47,10 @@ struct MenuBarContentView: View {
 
         Divider()
 
+        Toggle("Auto-paste (requires Accessibility)", isOn: $coordinator.autoPasteEnabled)
+
+        Divider()
+
         // Permissions section
         Button("Set Up Permissions…") {
             coordinator.openPermissionsSetup()
@@ -57,9 +63,15 @@ struct MenuBarContentView: View {
             Button(permissionRow("Speech Recognition", granted: coordinator.permissions.snapshot.speechGranted)) {
                 coordinator.permissions.openSystemSettings(.speechRecognition)
             }
-            Button(permissionRow("Accessibility (Auto-Paste)", granted: coordinator.permissions.snapshot.accessibilityGranted)) {
-                coordinator.permissions.promptAccessibility()
-                coordinator.permissions.openSystemSettings(.accessibility)
+            if coordinator.selectedHotkey.requiresKeyboardMonitoring {
+                Button(permissionRow("Keyboard Monitoring", granted: coordinator.permissions.snapshot.inputMonitoringGranted)) {
+                    coordinator.permissions.openSystemSettings(.inputMonitoring)
+                }
+            }
+            if coordinator.autoPasteEnabled {
+                Button(permissionRow("Accessibility (Auto-paste)", granted: coordinator.permissions.snapshot.accessibilityGranted)) {
+                    coordinator.permissions.openSystemSettings(.accessibility)
+                }
             }
             Divider()
             Button("Refresh Permission Status") {
@@ -83,7 +95,10 @@ struct MenuBarContentView: View {
     }
 
     private var permissionsMenuTitle: String {
-        coordinator.permissions.snapshot.allGranted
+        coordinator.permissions.snapshot.allRequiredGranted(
+            hotkey: coordinator.selectedHotkey,
+            autoPasteEnabled: coordinator.autoPasteEnabled
+        )
             ? "Permissions: All Granted"
             : "Permissions: Action Needed"
     }
