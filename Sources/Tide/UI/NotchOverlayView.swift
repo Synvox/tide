@@ -111,7 +111,7 @@ public struct NotchOverlayView: View {
             phase: model.phase,
             finalized: model.finalizedTranscript,
             volatile: model.volatileTranscript,
-            notchHeight: model.metrics.notchHeight
+            metrics: model.metrics
         )
     }
 
@@ -146,7 +146,7 @@ public struct NotchOverlayView: View {
                 if isExpanded {
                     expandedContent
                         .padding(.horizontal, 26)
-                        .padding(.top, max(10, model.metrics.notchHeight * 0.34))
+                        .padding(.top, NotchOverlayLayout.pillTopPadding(metrics: model.metrics))
                         .padding(.bottom, 14)
                         .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                 }
@@ -159,6 +159,8 @@ public struct NotchOverlayView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // The black pill extends to the screen's top edge; content padding is applied above.
+        .ignoresSafeArea()
         .onAppear {
             withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
                 pulseDot = true

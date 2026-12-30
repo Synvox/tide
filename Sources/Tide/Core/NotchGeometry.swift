@@ -49,10 +49,19 @@ public enum NotchGeometry {
                 return NotchMetrics(
                     screenFrame: screenFrame,
                     notchWidth: round(computed),
-                    notchHeight: round(safeAreaTop),
+                    notchHeight: ceil(safeAreaTop),
                     hasPhysicalNotch: true
                 )
             }
+        }
+        // Still clear the camera cutout if the auxiliary areas don't give a usable width.
+        if safeAreaTop > 0 {
+            return NotchMetrics(
+                screenFrame: screenFrame,
+                notchWidth: defaultVirtualNotchWidth,
+                notchHeight: ceil(safeAreaTop),
+                hasPhysicalNotch: true
+            )
         }
         return NotchMetrics(
             screenFrame: screenFrame,

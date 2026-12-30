@@ -61,39 +61,71 @@ public enum NotchOverlayLayout {
         transcriptTextHeight(finalized: finalized, volatile: volatile) > maxTranscriptHeight + 0.5
     }
 
-    public static func pillTopPadding(notchHeight: CGFloat) -> CGFloat {
-        max(10, notchHeight * 0.34)
+    /// Small gap between the bottom of a physical notch and the first line of content.
+    public static let physicalNotchContentGap: CGFloat = 4
+
+    /// Top padding for expanded content. The black pill itself always reaches the top
+    /// edge of the screen; only its content is pushed below a physical notch.
+    public static func pillTopPadding(notchHeight: CGFloat, hasPhysicalNotch: Bool = false) -> CGFloat {
+        if hasPhysicalNotch {
+            return notchHeight + physicalNotchContentGap
+        }
+        return max(10, notchHeight * 0.34)
+    }
+
+    public static func pillTopPadding(metrics: NotchMetrics) -> CGFloat {
+        pillTopPadding(notchHeight: metrics.notchHeight, hasPhysicalNotch: metrics.hasPhysicalNotch)
     }
 
     /// Height of everything above the transcript while listening: top padding, status row,
     /// waveform and the spacing between them.
-    public static func listeningChromeHeight(notchHeight: CGFloat) -> CGFloat {
-        pillTopPadding(notchHeight: notchHeight) + 18 + 10 + auroraHeight + 10 + 14
+    public static func listeningChromeHeight(notchHeight: CGFloat, hasPhysicalNotch: Bool = false) -> CGFloat {
+        pillTopPadding(notchHeight: notchHeight, hasPhysicalNotch: hasPhysicalNotch) + 18 + 10 + auroraHeight + 10 + 14
     }
 
     public static func pillHeight(
         phase: OverlayPhase,
         finalized: String,
         volatile: String,
-        notchHeight: CGFloat
+        metrics: NotchMetrics
     ) -> CGFloat {
+        pillHeight(
+            phase: phase,
+            finalized: finalized,
+            volatile: volatile,
+            notchHeight: metrics.notchHeight,
+            hasPhysicalNotch: metrics.hasPhysicalNotch
+        )
+    }
+
+    public static func pillHeight(
+        phase: OverlayPhase,
+        finalized: String,
+        volatile: String,
+        notchHeight: CGFloat,
+        hasPhysicalNotch: Bool = false
+    ) -> CGFloat {
+        // Grow fixed-height states by the same amount as their top padding so the
+        // content below the notch keeps all of its original space.
+        let extraTop = pillTopPadding(notchHeight: notchHeight, hasPhysicalNotch: hasPhysicalNotch)
+            - pillTopPadding(notchHeight: notchHeight)
         switch phase {
         case .hidden:
             return notchHeight
         case .starting, .downloadingModel:
-            return 96
+            return 96 + extraTop
         case .listening, .finalizing, .polishing:
-            let chrome = listeningChromeHeight(notchHeight: notchHeight)
+            let chrome = listeningChromeHeight(notchHeight: notchHeight, hasPhysicalNotch: hasPhysicalNotch)
             if finalized.isEmpty && volatile.isEmpty {
                 return chrome + 18
             }
             return chrome + transcriptViewportHeight(finalized: finalized, volatile: volatile)
         case .inserted:
-            return 84
+            return 84 + extraTop
         case .copied:
-            return 100
+            return 100 + extraTop
         case .permissionRequired, .error:
-            return 108
+            return 108 + extraTop
         }
     }
 

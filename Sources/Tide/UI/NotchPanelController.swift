@@ -40,6 +40,8 @@ public final class NotchPanelController {
         // Don't let SwiftUI's ideal size drive the window; the controller sizes the panel
         // explicitly to match the pill so the content is never clipped.
         host.sizingOptions = []
+        // Insets are handled explicitly by NotchOverlayLayout; avoid applying them twice.
+        host.safeAreaRegions = []
         host.frame = NSRect(origin: .zero, size: frame.size)
         host.autoresizingMask = [.width, .height]
         panel.contentView = host
@@ -83,7 +85,7 @@ public final class NotchPanelController {
             phase: model.phase,
             finalized: model.finalizedTranscript,
             volatile: model.volatileTranscript,
-            notchHeight: model.metrics.notchHeight
+            metrics: model.metrics
         )
         // While collapsing to hidden, keep the panel large enough for the collapse animation.
         if model.phase == .hidden, let panel {
