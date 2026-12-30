@@ -3,14 +3,24 @@ import XCTest
 
 @MainActor
 final class StartSpeakingPlaceholderTests: XCTestCase {
-    func testDotsAnimateBackAndForth() {
-        XCTAssertEqual(StartSpeakingPlaceholder.text, "Start Speaking")
-        XCTAssertEqual(StartSpeakingPlaceholder.stepInterval, 0.4, accuracy: 0.0001)
-        let dots = (0..<9).map { StartSpeakingPlaceholder.dots(at: $0) }
-        XCTAssertEqual(dots, [".", "..", "...", "..", ".", "..", "...", "..", "."])
-        for step in 0..<5 {
-            XCTAssertEqual(StartSpeakingPlaceholder.dots(at: step, reduceMotion: true), "...")
+    func testStaticTextAndShimmerCycle() throws {
+        XCTAssertEqual(StartSpeakingPlaceholder.text, "Start Speaking...")
+        let sweep = StartSpeakingPlaceholder.shimmerSweepDuration
+        let pause = StartSpeakingPlaceholder.shimmerPauseDuration
+        XCTAssertEqual(sweep, 1.5, accuracy: 0.0001)
+        XCTAssertEqual(pause, 0.5, accuracy: 0.0001)
+
+        XCTAssertEqual(try XCTUnwrap(StartSpeakingPlaceholder.shimmerProgress(elapsed: 0)), 0, accuracy: 0.0001)
+        var previous = 0.0
+        for step in 1..<10 {
+            let value = try XCTUnwrap(StartSpeakingPlaceholder.shimmerProgress(elapsed: sweep * Double(step) / 10))
+            XCTAssertGreaterThan(value, previous)
+            previous = value
         }
+        XCTAssertEqual(try XCTUnwrap(StartSpeakingPlaceholder.shimmerProgress(elapsed: sweep / 2)), 0.5, accuracy: 0.0001)
+        XCTAssertNil(StartSpeakingPlaceholder.shimmerProgress(elapsed: sweep))
+        XCTAssertNil(StartSpeakingPlaceholder.shimmerProgress(elapsed: sweep + pause / 2))
+        XCTAssertEqual(try XCTUnwrap(StartSpeakingPlaceholder.shimmerProgress(elapsed: sweep + pause)), 0, accuracy: 0.0001)
     }
 
     func testPlaceholderVisibilityDuringStartupAndHold() {
