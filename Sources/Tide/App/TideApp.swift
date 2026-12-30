@@ -21,6 +21,7 @@ struct MenuBarContentView: View {
 
     var body: some View {
         Text("Tide — \(coordinator.statusSummary)")
+            .onAppear { coordinator.refreshSmartCorrectionAvailability() }
             .font(.headline)
         Text("Engine: \(coordinator.engineDisplayName)")
             .font(.caption)
@@ -48,6 +49,13 @@ struct MenuBarContentView: View {
         Divider()
 
         Toggle("Auto-paste (requires Accessibility)", isOn: $coordinator.autoPasteEnabled)
+
+        Toggle("Smart corrections (on-device AI)", isOn: $coordinator.smartCorrectionsEnabled)
+            .disabled(!coordinator.smartCorrectionAvailability.isAvailable)
+        if let reason = coordinator.smartCorrectionAvailability.reason {
+            Text("Smart corrections unavailable: \(reason)")
+                .font(.caption)
+        }
 
         Divider()
 

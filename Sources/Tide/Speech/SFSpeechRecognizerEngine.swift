@@ -64,7 +64,9 @@ public final class SFSpeechRecognizerEngine: SpeechEngine, @unchecked Sendable {
             self.recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
                 guard let self else { return }
                 if let result {
-                    let text = result.bestTranscription.formattedString
+                    let rawText = result.bestTranscription.formattedString
+                    let processed = VoiceCommandParser.process(rawText)
+                    let text = processed.text
                     self.lock.lock()
                     self.latestTranscript = text
                     self.lock.unlock()
@@ -72,7 +74,10 @@ public final class SFSpeechRecognizerEngine: SpeechEngine, @unchecked Sendable {
                     let update = TranscriptUpdate(
                         finalized: result.isFinal ? text : "",
                         volatile: result.isFinal ? "" : text,
-                        combined: text
+                        combined: text,
+                        commandCount: processed.commands.count,
+                        lastCommand: processed.commands.last,
+                        lastRemovedText: processed.lastRemovedText
                     )
                     onTranscript(update)
 

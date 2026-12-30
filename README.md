@@ -1,6 +1,6 @@
 # Tide
 
-Tide is a native Swift menu bar app for macOS that turns your voice into text. Hold a key, speak, and when you let go the transcript is copied to the clipboard, ready to paste with ⌘V. While you talk, a black panel grows out of the notch and shows a live waveform and several lines of the words as they are recognized.
+Tide is a native Swift menu bar app for macOS that turns your voice into text. Hold a key, speak, and when you let go the transcript is copied to the clipboard, ready to paste with ⌘V. While you talk, a black panel grows out of the notch and shows a live aurora visualizer and several lines of the words as they are recognized.
 
 Speech-to-text runs on your Mac. On macOS 26 and later Tide uses Apple's SpeechAnalyzer; on earlier versions it falls back to on-device SFSpeechRecognizer. Audio is never sent to a server.
 
@@ -11,6 +11,39 @@ Speech-to-text runs on your Mac. On macOS 26 and later Tide uses Apple's SpeechA
 - **Cancel.** Press **Esc** during hands-free recording to stop without pasting. A single quick tap does nothing.
 
 The default key is Right Option. You can pick Left Option, either Option key, Right Command, Fn/Globe, or **Option + Space** from the menu bar menu.
+
+## Voice commands
+
+You can edit dictation by voice while you talk. Say a command as its own short phrase, with a small pause before it, so the recognizer sets it off with punctuation. Tide matches commands case-insensitively and ignores punctuation the recognizer adds.
+
+| Say | What it does |
+| --- | --- |
+| “scratch that”, “delete that”, “undo that”, “delete this” | Removes the most recent sentence |
+| “delete the last word”, “delete last word” | Removes the last word |
+| “delete the last sentence” | Removes the last sentence |
+| “remove the last period”, “no period” | Removes a trailing period |
+| “new line” | Starts a new line |
+| “new paragraph” | Starts a new paragraph |
+| “period”, “comma”, “question mark”, “exclamation mark” | Inserts that punctuation mark |
+| “clear all”, “start over” | Clears everything dictated so far |
+
+For example, “Meet me at noon. Scratch that. Meet me at one.” becomes “Meet me at one.”, and “See you tomorrow. Remove the last period.” becomes “See you tomorrow”.
+
+A command only counts when the whole clause is the command, so ordinary sentences such as “I need to scratch that itch” or “I need to scratch that” are kept as spoken. When a command fires, the notch briefly shows a chip such as “Scratched”, with the removed words struck through.
+
+### Smart corrections
+
+For looser corrections, such as “Meet me Tuesday at 3. Actually make that Wednesday.”, Tide can use Apple's on-device language model (the Foundation Models framework, macOS 26 or later). When you finish dictating, if the text contains likely self-correction phrasing (“actually”, “I mean”, “no wait”, “make that”, “change … to …”, “scratch”, “delete”, “remove”, and similar), the notch shows “Polishing…” and the model rewrites the text with the spoken corrections applied and the correction phrases removed. This happens after the microphone has already shut off, and nothing leaves your Mac.
+
+If the model takes longer than about 1.5 seconds, isn't available, or returns something suspicious (empty, or much longer than what you said), Tide keeps the text as recognized, with the voice commands above applied. **Smart corrections (on-device AI)** in the menu bar menu is on by default; if the model can't be used, the menu shows why, for example that Apple Intelligence is off.
+
+The corrected text is what gets copied, or pasted when Auto-paste is on.
+
+## Aurora visualizer
+
+While you dictate, the notch shows an aurora of luminous ribbons that swell and twist with your voice and settle into a thin glowing line when you pause.
+
+Aurora visualizer ported from React Bits “Strands” by David Haz, https://reactbits.dev.
 
 ## Copying and pasting
 

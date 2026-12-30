@@ -187,6 +187,16 @@ public struct NotchOverlayView: View {
 
                 Spacer()
 
+                if let cue = model.commandCue {
+                    Text(cue)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color(red: 0.62, green: 0.86, blue: 1.0))
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(Color.blue.opacity(0.22), in: Capsule())
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
+
                 Text(model.isHandsFree && model.phase == .listening ? "Press \(model.hotkeyBadge) to finish" : model.hotkeyBadge)
                     .font(.system(size: 10.5, weight: .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(0.55))
@@ -208,17 +218,30 @@ public struct NotchOverlayView: View {
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.top, 4)
 
-            case .listening, .finalizing:
+            case .listening, .finalizing, .polishing:
                 HStack(spacing: 14) {
-                    LiveWaveformView(
-                        bars: model.waveformBars,
+                    AuroraWaveformView(
+                        level: model.voiceLevel,
                         isActive: model.phase == .listening
                     )
                     .frame(maxWidth: .infinity, alignment: .center)
                 }
 
+                if model.phase == .polishing {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.white)
+                        Text("Polishing…")
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.75))
+                    }
+                }
+
                 if hasTranscript {
                     transcriptLine
+                } else if model.phase == .polishing {
+                    EmptyView()
                 } else {
                     Text(model.isHandsFree ? "Speak now — press \(model.hotkeyBadge) to finish · Esc to cancel" : "Speak now — release \(model.hotkeyBadge) to insert")
                         .font(.system(size: 12.5, weight: .regular))
@@ -293,10 +316,22 @@ public struct NotchOverlayView: View {
     }
 
     private var transcriptLine: some View {
-        TranscriptPreview(
-            finalized: model.finalizedTranscript,
-            volatile: model.volatileTranscript
-        )
+        VStack(alignment: .leading, spacing: 4) {
+            TranscriptPreview(
+                finalized: model.finalizedTranscript,
+                volatile: model.volatileTranscript
+            )
+            if model.commandCue != nil, !model.commandRemovedText.isEmpty {
+                Text(model.commandRemovedText)
+                    .font(.system(size: 11.5))
+                    .strikethrough(true, color: .white.opacity(0.5))
+                    .foregroundStyle(.white.opacity(0.38))
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.25), value: model.commandCue)
     }
 
     @ViewBuilder
@@ -308,7 +343,7 @@ public struct NotchOverlayView: View {
                 .frame(width: 8, height: 8)
                 .shadow(color: Color.red.opacity(pulseDot ? 0.85 : 0.25), radius: pulseDot ? 6 : 2)
                 .scaleEffect(pulseDot ? 1.15 : 0.90)
-        case .starting, .finalizing, .downloadingModel:
+        case .starting, .finalizing, .polishing, .downloadingModel:
             Circle()
                 .fill(Color.orange)
                 .frame(width: 8, height: 8)
@@ -330,6 +365,7 @@ public struct NotchOverlayView: View {
         case .starting: return "Starting…"
         case .listening: return "Listening"
         case .finalizing: return "Transcribing…"
+        case .polishing: return "Polishing…"
         case .downloadingModel: return "Downloading Model"
         case .inserted: return "Inserted"
         case .copied: return "Copied"

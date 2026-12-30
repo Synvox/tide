@@ -13,6 +13,7 @@ public enum DictationSessionState: Equatable, Sendable {
 public final class AppCoordinator: ObservableObject {
     private static let hotkeyDefaultsKey = "Tide.selectedHotkey"
     public static let autoPasteDefaultsKey = "Tide.autoPasteEnabled"
+    public static let smartCorrectionsDefaultsKey = "Tide.smartCorrectionsEnabled"
     private let defaults: UserDefaults
 
     /// When false (default) finished text is copied to the clipboard and the notch says
@@ -36,6 +37,14 @@ public final class AppCoordinator: ObservableObject {
         }
     }
 
+    /// Use Apple's on-device language model to apply spoken self-corrections at the end of dictation.
+    @Published public var smartCorrectionsEnabled: Bool {
+        didSet {
+            defaults.set(smartCorrectionsEnabled, forKey: Self.smartCorrectionsDefaultsKey)
+        }
+    }
+    @Published public private(set) var smartCorrectionAvailability: SmartCorrectionAvailability = .unavailable("checking…")
+
     @Published public private(set) var isRecording: Bool = false
     @Published public private(set) var isHandsFreeLocked: Bool = false
     @Published public private(set) var isDemoPreviewActive: Bool = false
@@ -51,6 +60,9 @@ public final class AppCoordinator: ObservableObject {
     private let speechEngine: any SpeechEngine
     private let hotkeyMonitor: GlobalHotkeyMonitor
     private let textInserter: any TextInserting
+    private let smartCorrectionPipeline: SmartCorrectionPipeline
+    private var commandCueTask: Task<Void, Never>?
+    private var lastCommandCount = 0
 
     private var activeSessionTask: Task<Void, Never>?
     private var stopRequestedDuringStart: Bool = false
@@ -72,13 +84,24 @@ public final class AppCoordinator: ObservableObject {
         panelController: NotchPanelController? = nil,
         startHotkeyMonitor: Bool = true,
         autoPresentPermissionsOnLaunch: Bool? = nil,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        transcriptCorrector: (any TranscriptCorrecting)? = nil,
+        smartCorrectionTimeout: TimeInterval = 1.5
     ) {
         let savedHotkey = UserDefaults.standard.string(forKey: Self.hotkeyDefaultsKey)
             .flatMap(HotkeyOption.init(rawValue:)) ?? .rightOption
         self.defaults = defaults
         self.selectedHotkey = savedHotkey
         self.autoPasteEnabled = defaults.bool(forKey: Self.autoPasteDefaultsKey)
+        if defaults.object(forKey: Self.smartCorrectionsDefaultsKey) == nil {
+            self.smartCorrectionsEnabled = true
+        } else {
+            self.smartCorrectionsEnabled = defaults.bool(forKey: Self.smartCorrectionsDefaultsKey)
+        }
+        self.smartCorrectionPipeline = SmartCorrectionPipeline(
+            corrector: transcriptCorrector ?? FoundationModelCorrector(),
+            timeout: smartCorrectionTimeout
+        )
         let defaultPermissions = PermissionsManager()
         let resolvedPermissions = permissionProvider ?? defaultPermissions
         self.permissions = defaultPermissions
@@ -97,6 +120,7 @@ public final class AppCoordinator: ObservableObject {
         self.hotkeyMonitor = GlobalHotkeyMonitor(hotkey: savedHotkey)
 
         self.panelController.model.hotkeyBadge = savedHotkey.shortBadge
+        refreshSmartCorrectionAvailability()
         self.panelController.model.onOpenPermissions = { [weak self] in
             self?.openPermissionsSetup()
         }
@@ -340,6 +364,12 @@ public final class AppCoordinator: ObservableObject {
                         guard let self, self.isOwningSession(sessionID) else { return }
                         self.panelController.model.finalizedTranscript = update.finalized
                         self.panelController.model.volatileTranscript = update.volatile
+                        if update.commandCount > self.lastCommandCount, let command = update.lastCommand {
+                            self.lastCommandCount = update.commandCount
+                            self.showCommandCue(command, removed: update.lastRemovedText)
+                        } else {
+                            self.lastCommandCount = update.commandCount
+                        }
                     }
                 },
                 onAudioLevel: { [weak mailbox = panelController.model.levelMailbox] level in
@@ -413,7 +443,21 @@ public final class AppCoordinator: ObservableObject {
     private func runStopAndPaste(sessionID: UUID) async {
         do {
             let text = try await speechEngine.stop()
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            // The microphone is fully released once stop() returns. Everything below is text-only.
+            var trimmed = VoiceCommandParser.process(text).text
+            if smartCorrectionsEnabled, smartCorrectionAvailability.isAvailable,
+               SmartCorrectionPipeline.needsSmartCorrection(trimmed) {
+                statusSummary = "Polishing…"
+                panelController.model.finalizedTranscript = trimmed
+                panelController.model.volatileTranscript = ""
+                panelController.model.phase = .polishing
+                let outcome = await smartCorrectionPipeline.run(trimmed, enabled: true)
+                if case .corrected(let corrected) = outcome {
+                    // Re-run deterministic commands in case the model spelled one out.
+                    trimmed = VoiceCommandParser.process(corrected).text
+                }
+                guard case .stopping(sessionID) = sessionState else { return }
+            }
             if trimmed.isEmpty {
                 finishStoppingSession(
                     sessionID: sessionID,
@@ -460,6 +504,29 @@ public final class AppCoordinator: ObservableObject {
                 autoDismissAfter: 3.0
             )
         }
+    }
+
+    public func refreshSmartCorrectionAvailability() {
+        smartCorrectionAvailability = smartCorrectionPipeline.corrector.availability()
+    }
+
+    private func showCommandCue(_ command: VoiceCommand, removed: String) {
+        commandCueTask?.cancel()
+        panelController.model.commandCue = command.cueLabel
+        panelController.model.commandRemovedText = command.removesText ? removed : ""
+        commandCueTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_400_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.panelController.model.commandCue = nil
+            self.panelController.model.commandRemovedText = ""
+        }
+    }
+
+    private func clearCommandCue() {
+        commandCueTask?.cancel()
+        commandCueTask = nil
+        panelController.model.commandCue = nil
+        panelController.model.commandRemovedText = ""
     }
 
     private func finishStoppingSession(

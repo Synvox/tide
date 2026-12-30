@@ -4,11 +4,27 @@ public struct TranscriptUpdate: Equatable, Sendable {
     public let finalized: String
     public let volatile: String
     public let combined: String
+    /// Number of voice commands applied to the finalized text so far in this session.
+    public let commandCount: Int
+    /// The most recent voice command applied, if any.
+    public let lastCommand: VoiceCommand?
+    /// Text removed by the most recent removing command.
+    public let lastRemovedText: String
 
-    public init(finalized: String, volatile: String, combined: String) {
+    public init(
+        finalized: String,
+        volatile: String,
+        combined: String,
+        commandCount: Int = 0,
+        lastCommand: VoiceCommand? = nil,
+        lastRemovedText: String = ""
+    ) {
         self.finalized = finalized
         self.volatile = volatile
         self.combined = combined
+        self.commandCount = commandCount
+        self.lastCommand = lastCommand
+        self.lastRemovedText = lastRemovedText
     }
 }
 

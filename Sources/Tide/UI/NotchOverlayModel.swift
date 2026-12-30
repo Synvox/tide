@@ -7,6 +7,8 @@ public enum OverlayPhase: Equatable, Sendable {
     case downloadingModel
     case listening
     case finalizing
+    /// Running on-device smart corrections after the microphone has stopped.
+    case polishing
     case inserted(String)
     /// Copy mode: text is on the clipboard and the user pastes it with ⌘V.
     case copied(String)
@@ -33,7 +35,14 @@ public final class NotchOverlayModel: NSObject, ObservableObject {
     @Published public var isHandsFree: Bool = false
     @Published public var finalizedTranscript: String = ""
     @Published public var volatileTranscript: String = ""
+    /// Live mic level 0...1 (dB-mapped, per display frame) driving the aurora visualizer,
+    /// which applies the Strands activity/pace smoothing itself.
+    @Published public var voiceLevel: CGFloat = 0
     @Published public var waveformBars: [CGFloat] = Array(repeating: 0.08, count: 28)
+    /// Brief chip shown when a voice command fires, e.g. "Scratched".
+    @Published public var commandCue: String?
+    /// Text removed by the latest command, shown struck through while the chip is visible.
+    @Published public var commandRemovedText: String = ""
     @Published public var hotkeyBadge: String = HotkeyOption.rightOption.shortBadge
     @Published public var metrics: NotchMetrics = NotchMetrics(
         screenFrame: CGRect(x: 0, y: 0, width: 1728, height: 1117),
@@ -100,6 +109,9 @@ public final class NotchOverlayModel: NSObject, ObservableObject {
             level = CGFloat(levelMailbox.drain())
         }
         let bars = levelSmoother.advance(level: level)
+        if abs(level - voiceLevel) > 0.002 {
+            voiceLevel = level
+        }
         if bars != waveformBars {
             waveformBars = bars
         }
@@ -114,6 +126,7 @@ public final class NotchOverlayModel: NSObject, ObservableObject {
         levelMailbox.reset()
         levelSmoother.reset()
         waveformBars = levelSmoother.bars
+        voiceLevel = 0
     }
 
     public func applyDemoState() {
@@ -127,14 +140,18 @@ public final class NotchOverlayModel: NSObject, ObservableObject {
             _ = levelSmoother.advance(level: Self.demoLevel(at: t))
         }
         waveformBars = levelSmoother.bars
+        voiceLevel = Self.demoLevel(at: 28.0 / 60.0)
     }
 
-    /// Synthetic speech-like envelope: syllables at ~4 Hz grouped into words with short pauses.
+    /// Synthetic speech for the demo preview, ported from React Bits Strands `speech(t)`.
     public static func demoLevel(at t: TimeInterval) -> CGFloat {
-        let syllable = pow(max(0, sin(t * 2 * .pi * 4.1)), 1.6)
-        let word = 0.55 + 0.45 * sin(t * 2 * .pi * 0.9)
-        let pause = sin(t * 2 * .pi * 0.23) > -0.75 ? 1.0 : 0.05
-        let detail = 0.85 + 0.15 * sin(t * 2 * .pi * 11.0)
-        return CGFloat(min(1, max(0, syllable * word * pause * detail)))
+        func smooth(_ a: Double, _ b: Double, _ x: Double) -> Double {
+            let k = min(1, max(0, (x - a) / (b - a)))
+            return k * k * (3 - 2 * k)
+        }
+        let phrase = smooth(-0.8, -0.3, 0.6 * sin(t * 2.7) + 0.5 * sin(t * 1.53 + 1.2))
+        let syllable = max(0, sin(t * 17 + 1.6 * sin(t * 5.3)))
+        let stress = 0.6 + 0.4 * sin(t * 3.7 + 0.7)
+        return CGFloat(min(1, max(0, phrase * (0.35 + 0.65 * syllable) * (0.25 + stress))))
     }
 }

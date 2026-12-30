@@ -9,6 +9,8 @@ public enum NotchOverlayLayout {
     /// Extra transparent room around the pill for its drop shadow.
     public static let shadowMargin: CGFloat = 36
     public static let maxTranscriptLines = 6
+    /// Height of the aurora visualizer area.
+    public static let auroraHeight: CGFloat = 64
     public static let transcriptFontSize: CGFloat = 13.5
 
     public static var transcriptFont: NSFont {
@@ -66,7 +68,7 @@ public enum NotchOverlayLayout {
     /// Height of everything above the transcript while listening: top padding, status row,
     /// waveform and the spacing between them.
     public static func listeningChromeHeight(notchHeight: CGFloat) -> CGFloat {
-        pillTopPadding(notchHeight: notchHeight) + 18 + 10 + 28 + 10 + 14
+        pillTopPadding(notchHeight: notchHeight) + 18 + 10 + auroraHeight + 10 + 14
     }
 
     public static func pillHeight(
@@ -80,7 +82,7 @@ public enum NotchOverlayLayout {
             return notchHeight
         case .starting, .downloadingModel:
             return 96
-        case .listening, .finalizing:
+        case .listening, .finalizing, .polishing:
             let chrome = listeningChromeHeight(notchHeight: notchHeight)
             if finalized.isEmpty && volatile.isEmpty {
                 return chrome + 18

@@ -127,9 +127,12 @@ public actor SpeechAnalyzerEngine: SpeechEngine {
                     let text = String(result.text.characters)
                     assembler.apply(segment: text, isFinal: result.isFinal)
                     let update = TranscriptUpdate(
-                        finalized: assembler.finalizedText,
-                        volatile: assembler.volatileText,
-                        combined: assembler.combinedText
+                        finalized: assembler.displayFinalizedText,
+                        volatile: assembler.displayVolatileText,
+                        combined: assembler.combinedText,
+                        commandCount: assembler.commandCount,
+                        lastCommand: assembler.lastCommand,
+                        lastRemovedText: assembler.lastRemovedText
                     )
                     onTranscript(update)
                 }

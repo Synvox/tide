@@ -21,6 +21,8 @@ targets:
       - path: Sources/Tide
         excludes:
           - "Resources/**"
+      - path: Sources/Tide/Resources/Strands.metal.txt
+        buildPhase: resources
     info:
       path: Sources/Tide/Resources/Info.plist
       properties:
