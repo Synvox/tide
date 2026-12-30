@@ -55,11 +55,15 @@ final class HotkeyRecoveryController {
     }
 
     private(set) var isDegraded = false
+    /// Latched when macOS disables the listener and Input Monitoring is missing.
+    /// macOS can leave a recreated tap enabled for a few seconds before disabling it again.
+    private(set) var blockedByPermission = false
     private var lastAttempt: TimeInterval = 0
 
     func reset() {
         lastAccess = access()
         isDegraded = state() != .enabled
+        blockedByPermission = isDegraded && lastAccess?.inputMonitoring == false
         lastRetry = isDegraded ? now() : nil
         lastAttempt = now()
     }
@@ -73,6 +77,13 @@ final class HotkeyRecoveryController {
         return state() == .enabled
     }
 
+    func receivedEvent() {
+        if state() == .enabled {
+            blockedByPermission = false
+            isDegraded = false
+        }
+    }
+
     /// Returns true when the listener was repaired or replaced, or is still broken.
     @discardableResult
     func check(_ trigger: HotkeyRecoveryTrigger) -> Bool {
@@ -81,24 +92,40 @@ final class HotkeyRecoveryController {
         lastAccess = currentAccess
 
         if trigger == .systemResume || accessChanged {
+            if currentAccess.inputMonitoring {
+                blockedByPermission = false
+            }
             replace()
             return true
         }
 
         let current = state()
+
+        if current != .enabled && !currentAccess.inputMonitoring {
+            blockedByPermission = true
+            isDegraded = true
+        }
+
+        if blockedByPermission && currentAccess.inputMonitoring {
+            blockedByPermission = false
+        }
+
         if current == .enabled && trigger != .disabledBySystem {
-            // macOS may briefly report a tap as enabled before disabling it again
-            // because permission is missing. Confirm that it stays enabled.
+            if blockedByPermission {
+                // Keep showing the permission warning. A previously blocked tap may
+                // appear enabled briefly even though macOS will disable it again.
+                if let lastRetry, now() - lastRetry >= Self.retryInterval {
+                    replace()
+                    return true
+                }
+                return false
+            }
             if isDegraded && now() - lastAttempt < 1 {
                 return false
             }
             isDegraded = false
             lastRetry = nil
             return false
-        }
-
-        if current != .enabled && !currentAccess.inputMonitoring {
-            isDegraded = true
         }
 
         if isDegraded, let lastRetry, now() - lastRetry < Self.retryInterval {

@@ -278,4 +278,44 @@ final class HotkeyDefaultsAndRecoveryTests: XCTestCase {
         XCTAssertFalse(listener.controller.isDegraded)
     }
 
+    @MainActor
+    func testPermissionWarningRemainsThroughBriefApparentlyHealthyRecovery() {
+        let listener = FakeListener(state: .disabled)
+        listener.access.inputMonitoring = false
+        listener.controller.reset()
+        XCTAssertTrue(listener.controller.blockedByPermission)
+
+        listener.time = 15
+        listener.controller.check(.periodic)
+        listener.time = 17
+        listener.controller.check(.periodic)
+        XCTAssertEqual(listener.state, .enabled)
+        XCTAssertTrue(listener.controller.isDegraded)
+
+        listener.time = 18
+        listener.state = .disabled
+        listener.controller.check(.periodic)
+        XCTAssertTrue(listener.controller.blockedByPermission)
+        XCTAssertEqual(listener.recreateCount, 0)
+
+        listener.time = 19
+        listener.access.inputMonitoring = true
+        listener.controller.check(.periodic)
+        XCTAssertFalse(listener.controller.blockedByPermission)
+        listener.time = 21
+        listener.controller.check(.periodic)
+        XCTAssertFalse(listener.controller.isDegraded)
+    }
+
+    @MainActor
+    func testDeliveredEventClearsPermissionWarningWithoutChangingPermissions() {
+        let listener = FakeListener(state: .disabled)
+        listener.access.inputMonitoring = false
+        listener.controller.reset()
+        listener.state = .enabled
+        listener.controller.receivedEvent()
+        XCTAssertFalse(listener.controller.isDegraded)
+        XCTAssertFalse(listener.controller.blockedByPermission)
+    }
+
 }

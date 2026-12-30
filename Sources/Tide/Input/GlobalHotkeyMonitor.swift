@@ -146,6 +146,10 @@ public final class GlobalHotkeyMonitor {
                         let flags = event.flags
                         let now = ProcessInfo.processInfo.systemUptime
                         MainActor.assumeIsolated {
+                            if monitor.recovery?.blockedByPermission == true {
+                                monitor.recovery?.receivedEvent()
+                                monitor.publishHealth()
+                            }
                             monitor.processFlagsChanged(keyCode: keyCode, flags: flags, now: now)
                         }
                     }
@@ -261,10 +265,10 @@ public final class GlobalHotkeyMonitor {
         if touched {
             recoverInterruptedDictation(available: available)
         }
-        if previous != tapState {
+        if previous != tapState && recovery?.blockedByPermission != true {
             Self.logger.notice("Hotkey event tap state changed; enabled: @I(available, privacy: .public)")
         }
-        if recovery?.isDegraded == true && available && !verificationPending {
+        if recovery?.isDegraded == true && recovery?.blockedByPermission == false && available && !verificationPending {
             verificationPending = true
             let currentGeneration = generation
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak self] in
