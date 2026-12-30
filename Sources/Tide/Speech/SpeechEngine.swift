@@ -63,6 +63,7 @@ public enum SpeechEngineError: LocalizedError, Sendable {
 /// Extensible on-device speech-to-text protocol.
 /// Additional engines (WhisperKit, Parakeet CoreML) can conform to this protocol.
 public protocol SpeechEngine: AnyObject, Sendable {
+    var spectrumRelay: AudioSpectrumRelay? { get }
     var displayName: String { get }
     var isOnDevice: Bool { get }
 
@@ -74,4 +75,8 @@ public protocol SpeechEngine: AnyObject, Sendable {
 
     func stop() async throws -> String
     func cancel() async
+}
+
+public extension SpeechEngine {
+    var spectrumRelay: AudioSpectrumRelay? { nil }
 }

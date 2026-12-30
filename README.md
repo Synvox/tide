@@ -41,7 +41,7 @@ The corrected text is what gets copied, or pasted when Auto-paste is on.
 
 ## Aurora visualizer
 
-While you dictate, the notch shows an aurora of luminous ribbons that swell and twist with your voice and settle into a thin glowing line when you pause.
+While you dictate, the notch shows an aurora of luminous ribbons across the panel. The ribbons flow, twist, and brighten with each syllable, respond to low, mid, and high speech frequencies, and settle into a gentle drift when you pause.
 
 Aurora visualizer ported from React Bits “Strands” by David Haz, https://reactbits.dev.
 

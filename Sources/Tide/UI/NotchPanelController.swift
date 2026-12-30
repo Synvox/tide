@@ -9,16 +9,14 @@ public final class NotchPanelController {
     private var hostingView: NSHostingView<NotchOverlayView>?
     private var screenObserver: NSObjectProtocol?
     private var phaseCancellable: AnyCancellable?
-    private var contentCancellable: AnyCancellable?
     private var hideWorkItem: DispatchWorkItem?
-    private var shrinkWorkItem: DispatchWorkItem?
+    private var pointerTimer: Timer?
 
     public init(model: NotchOverlayModel? = nil) {
         self.model = model ?? NotchOverlayModel()
         setupPanel()
         observeScreenChanges()
         observePhaseChanges()
-        observeContentChanges()
     }
 
     public var isPanelVisible: Bool {
@@ -34,11 +32,10 @@ public final class NotchPanelController {
         let metrics = screen.map { NotchGeometry.metrics(for: $0) } ?? model.metrics
         model.metrics = metrics
 
-        let frame = desiredPanelFrame()
+        let frame = NotchOverlayLayout.fixedPanelFrame(metrics: metrics)
         let panel = NotchPanel(contentRect: frame)
         let host = NSHostingView(rootView: NotchOverlayView(model: model))
-        // Don't let SwiftUI's ideal size drive the window; the controller sizes the panel
-        // explicitly to match the pill so the content is never clipped.
+        // The controller owns the fixed window size; only SwiftUI content animates.
         host.sizingOptions = []
         // Insets are handled explicitly by NotchOverlayLayout; avoid applying them twice.
         host.safeAreaRegions = []
@@ -48,6 +45,7 @@ public final class NotchPanelController {
 
         self.panel = panel
         self.hostingView = host
+        syncPanelFrame()
     }
 
     private func observeScreenChanges() {
@@ -70,88 +68,98 @@ public final class NotchPanelController {
             }
     }
 
-    /// Resize the panel whenever the transcript (and therefore the pill height) changes.
-    private func observeContentChanges() {
-        contentCancellable = model.$finalizedTranscript
-            .combineLatest(model.$volatileTranscript, model.$phase)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _, _, _ in
-                self?.syncPanelSize(animatedShrink: true)
-            }
-    }
-
-    private func desiredPanelFrame() -> CGRect {
-        let pillHeight = NotchOverlayLayout.pillHeight(
-            phase: model.phase,
-            finalized: model.finalizedTranscript,
-            volatile: model.volatileTranscript,
-            metrics: model.metrics
-        )
-        // While collapsing to hidden, keep the panel large enough for the collapse animation.
-        if model.phase == .hidden, let panel {
-            var frame = NotchOverlayLayout.panelFrame(metrics: model.metrics, pillHeight: pillHeight)
-            frame.size.height = max(frame.height, panel.frame.height)
-            frame.origin.y = model.metrics.screenFrame.maxY - frame.height
-            frame.size.width = max(frame.width, panel.frame.width)
-            frame.origin.x = model.metrics.screenFrame.midX - frame.width / 2
-            return frame
-        }
-        return NotchOverlayLayout.panelFrame(metrics: model.metrics, pillHeight: pillHeight)
-    }
-
-    /// Grows immediately so the spring animation is never clipped; shrinks only after the
-    /// SwiftUI spring has settled.
-    private func syncPanelSize(animatedShrink: Bool) {
+    private func syncPanelFrame() {
         guard let panel else { return }
-        let desired = desiredPanelFrame()
-        let current = panel.frame
-        guard desired != current else {
-            shrinkWorkItem?.cancel()
-            shrinkWorkItem = nil
-            return
+        let desired = NotchOverlayLayout.fixedPanelFrame(metrics: model.metrics)
+        guard panel.frame != desired else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            context.allowsImplicitAnimation = false
+            panel.setFrame(desired, display: false, animate: false)
         }
-
-        let isShrinking = desired.height < current.height - 0.5 || desired.width < current.width - 0.5
-        if isShrinking && animatedShrink {
-            shrinkWorkItem?.cancel()
-            let work = DispatchWorkItem { [weak self] in
-                guard let self, let panel = self.panel else { return }
-                self.shrinkWorkItem = nil
-                panel.setFrame(self.desiredPanelFrame(), display: true)
-            }
-            shrinkWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
-        } else {
-            shrinkWorkItem?.cancel()
-            shrinkWorkItem = nil
-            panel.setFrame(desired, display: true)
-        }
+        hostingView?.frame = NSRect(origin: .zero, size: desired.size)
+        hostingView?.layoutSubtreeIfNeeded()
     }
 
     public func repositionOnPreferredScreen() {
         guard let screen = NotchGeometry.preferredScreen() else { return }
         let metrics = NotchGeometry.metrics(for: screen)
-        model.metrics = metrics
-        syncPanelSize(animatedShrink: false)
+        if model.metrics != metrics {
+            model.metrics = metrics
+        }
+        syncPanelFrame()
     }
 
     private func handlePhaseChange(_ phase: OverlayPhase) {
+        // Published values are delivered asynchronously; ignore a stale delivery.
+        guard phase == model.phase else { return }
         hideWorkItem?.cancel()
         hideWorkItem = nil
 
         guard let panel else { return }
-        panel.ignoresMouseEvents = !phase.allowsPointerInteraction
+        stopPointerTracking()
 
         if phase.isExpanded {
-            repositionOnPreferredScreen()
-            panel.orderFrontRegardless()
+            if panel.isVisible {
+                // Keep the same screen while an existing panel changes state.
+                syncPanelFrame()
+            } else {
+                repositionOnPreferredScreen()
+                panel.orderFrontRegardless()
+            }
+            if phase.allowsPointerInteraction {
+                updatePointerInteraction()
+                let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.updatePointerInteraction() }
+                }
+                RunLoop.main.add(timer, forMode: .common)
+                pointerTimer = timer
+            } else {
+                panel.ignoresMouseEvents = true
+            }
         } else {
-            let work = DispatchWorkItem { [weak panel] in
-                panel?.orderOut(nil)
+            panel.ignoresMouseEvents = true
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.model.phase == .hidden else { return }
+                self.hideWorkItem = nil
+                // The window is already transparent and its shape has collapsed.
+                self.panel?.orderOut(nil)
             }
             hideWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.38, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + NotchOverlayTiming.hideDelay, execute: work)
         }
+    }
+
+    /// Transparent space around the visible pill must not block clicks in other apps.
+    private func updatePointerInteraction() {
+        guard let panel else { return }
+        let phase = model.phase
+        guard phase.allowsPointerInteraction else {
+            panel.ignoresMouseEvents = true
+            return
+        }
+        let metrics = model.metrics
+        let height = NotchOverlayLayout.pillHeight(
+            phase: phase,
+            finalized: model.finalizedTranscript,
+            volatile: model.volatileTranscript,
+            metrics: metrics
+        )
+        let rect = CGRect(
+            x: panel.frame.midX - NotchOverlayLayout.expandedWidth / 2,
+            y: panel.frame.maxY - height,
+            width: NotchOverlayLayout.expandedWidth,
+            height: height
+        )
+        let ignore = !rect.contains(NSEvent.mouseLocation)
+        if panel.ignoresMouseEvents != ignore {
+            panel.ignoresMouseEvents = ignore
+        }
+    }
+
+    private func stopPointerTracking() {
+        pointerTimer?.invalidate()
+        pointerTimer = nil
     }
 
     deinit {
@@ -159,6 +167,13 @@ public final class NotchPanelController {
             NotificationCenter.default.removeObserver(screenObserver)
         }
         hideWorkItem?.cancel()
-        shrinkWorkItem?.cancel()
+        pointerTimer?.invalidate()
     }
+}
+
+enum NotchOverlayTiming {
+    static let contentFadeOut: Double = 0.12
+    static let contentRevealDelay: Double = 0.22
+    static let collapseDelay: Double = 0.07
+    static let hideDelay: Double = 0.58
 }

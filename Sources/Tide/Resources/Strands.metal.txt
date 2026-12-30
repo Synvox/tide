@@ -11,10 +11,11 @@ struct AuroraVertexOut {
 };
 
 struct AuroraUniforms {
-    float2 size;      // drawable size in pixels
-    float3 motion;    // uMotion
-    float level;      // uLevel
-    float intro;      // uIntro
+    float4 canvas;    // drawable width, height, pixels per point, unused
+    float4 ribbon;    // ribbon center x/y and original framing width, in top-down points
+    float4 motion;    // twist, bulge height, bulge position, glint phase
+    float4 shape;     // level, intro, amplitude, waviness
+    float4 light;     // spread, brightness, status row bottom, text top (negative if none)
 };
 
 constant float PI = 3.14159265;
@@ -35,12 +36,9 @@ constant float3 uColors[7] = {
 };
 
 // Preset constants.
-constant float uAmplitude = 1.0;
-constant float uWaviness = 1.0;
 constant float uThickness = 1.0;
 constant float uGlow = 1.0;
 constant float uTaper = 1.0;
-constant float uSpread = 1.0;
 constant float uHueShift = 0.0;
 constant float uIntensity = 1.0;
 constant float uSaturation = 1.0;
@@ -85,16 +83,19 @@ float2 sheetW(float tt, float H, float sig, float sigB, float ridges) {
     }
     return float2(res0, res1);
 }
-float axis(float x) {
+float axis(float x, float uAmplitude) {
     float a = uAmplitude;
     return -0.2318 + uLean.y * 0.06 + (-0.2394 + uLean.x * 0.1) * x + 0.2815 * a * x * x + 0.3368 * a * x * x * x;
 }
 float softp(float z) { return 0.03 * log(1.0 + exp(clamp(z / 0.03, -60.0, 60.0))); }
 
-float3 strandsLight(float2 u, float fp, float bend, float level, float3 uMotion, float uIntro, thread float &halo) {
+float3 strandsLight(float2 u, float fp, float bend, float level, float3 uMotion, float uIntro, constant AuroraUniforms &U, thread float &halo) {
+    float uAmplitude = U.shape.z;
+    float uWaviness = U.shape.w;
+    float uSpread = U.light.x;
     float amp = level < 0.65 ? mix(0.25, 1.0, sstep(0.0, 0.65, level)) : mix(1.0, 1.12, (level - 0.65) / 0.35);
     float grow = clamp((amp - 0.25) / 0.75, 0.0, 1.25);
-    float x = u.x / uScale; float uy = u.y; float ya = axis(x);
+    float x = u.x / uScale; float uy = u.y; float ya = axis(x, uAmplitude);
     float taper = max(uTaper, 0.05);
     float bx = 0.0437 + uMotion.z + uLean.x * 0.08;
     float bump = exp(-pow((x - bx) / (0.6879 * taper), 2.0));
@@ -137,9 +138,9 @@ float3 strandsLight(float2 u, float fp, float bend, float level, float3 uMotion,
     float wh = sqrt(0.0256 + envC * envC * cphi * cphi);
     float dg = (uy - ya) / wh;
     G += float3(1.0, 0.97, 0.92) * (exp(-dg * dg) * 0.0315 / wh * mend * glow);
-    float nx = -0.0664 - uMotion.x / k + 0.2168;
+    float nx = -0.0664 - U.motion.w + 0.2168;
     float bxx = (x - nx) / 0.1849;
-    float byy = (uy - axis(nx) - 0.0333) / (0.0544 * mix(0.7, 1.0, min(amp, 1.0)));
+    float byy = (uy - axis(nx, uAmplitude) - 0.0333) / (0.0544 * mix(0.7, 1.0, min(amp, 1.0)));
     G += mint * (exp(-bxx * bxx - byy * byy) * 1.4 * glow * sstep(0.0, 0.6, amp));
     float hb = (uy - ya - 0.3 * hW) / (0.07 + 0.45 * hW + 0.3 * envC);
     halo = exp(-hb * hb) * mend * smoothstep(0.0, 0.3, uIntro);
@@ -155,24 +156,28 @@ vertex AuroraVertexOut tideAuroraVertex(uint vid [[vertex_id]]) {
 }
 
 fragment half4 tideAurora(AuroraVertexOut in [[stage_in]], constant AuroraUniforms &U [[buffer(0)]]) {
-    float2 res = U.size;
-    // Metal's [[position]] is top-down; flip y so it matches gl_FragCoord (bottom-up).
-    float2 fragCoord = float2(in.position.x, res.y - in.position.y);
-    float2 p = (fragCoord - 0.5 * res) / min(res.x, res.y);
-    float level = clamp(U.level, 0.0, 1.0);
-    float appear = smoothstep(0.0, 0.35, U.intro);
-    float span = 0.5 * res.x / min(res.x, res.y);
-    // Tide's canvas is a wide, short strip (about 6.5:1), so the original framing would crop the
-    // bulge vertically. Fit it by zooming out vertically (and slightly horizontally) and recentering.
-    // This only changes framing; the strand math below is unchanged.
+    float2 pt = in.position.xy / max(U.canvas.z, 0.001);
+    // Same ribbon position and scale as the original visualizer, but evaluated over
+    // the entire panel. y is bottom-up to match the original shader.
+    float2 d = float2(pt.x - U.ribbon.x, U.ribbon.y - pt.y);
+    float width = max(U.ribbon.z, 1.0);
+    float level = clamp(U.shape.x, 0.0, 1.0);
+    float appear = smoothstep(0.0, 0.35, U.shape.y);
     const float2 tideFit = float2(1.15, 2.1);
-    float2 u = p * (0.78 / span) * tideFit + float2(0.0, -0.25);
-    // Analytic pixel footprint (replaces 0.5 * max(length(dFdx(u)), length(dFdy(u)))).
-    float fp = 0.5 * (0.78 / span) * max(tideFit.x, tideFit.y) / min(res.x, res.y);
+    float2 u = d * (1.56 / width) * tideFit + float2(0.0, -0.25);
+    float fp = (0.78 / width) * max(tideFit.x, tideFit.y) / max(U.canvas.z, 0.001);
     float halo;
-    float fade = sstep(0.82, 0.55, abs(u.x));
-    float3 L = strandsLight(u, fp, 0.0, level, U.motion, U.intro, halo) * fade;
+    float3 L = strandsLight(u, fp, 0.0, level, U.motion.xyz, U.shape.y, U, halo);
+    // Natural horizontal falloff extends past the former visualizer strip.
+    float taperEnd = exp(-pow(abs(u.x) / 0.72, 4.0));
+    L *= taperEnd * U.light.y;
     float3 col = grade(1.0 - exp(-L)) * appear;
-    float4 fragColor = float4(col, max(max(col.r, col.g), col.b)) * uOpacity;   // premultiplied alpha
-    return half4(fragColor);
+
+    // Softly darken the glow behind the status row and transcript for readability.
+    float below = U.light.w >= 0.0 ? smoothstep(U.light.w - 16.0, U.light.w + 4.0, pt.y) : 0.0;
+    float readability = 1.0 - 0.62 * below;
+    col *= readability;
+
+    float alpha = max(max(col.r, col.g), col.b);
+    return half4(float4(col, alpha) * uOpacity);   // premultiplied alpha
 }

@@ -25,6 +25,13 @@ public final class NotchPanel: NSPanel {
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         ignoresMouseEvents = true
+        animationBehavior = .none
+        isMovable = false
+    }
+
+    /// The overlay must cover the menu bar and attach to the physical top edge.
+    public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
     }
 
     public override var canBecomeKey: Bool { false }

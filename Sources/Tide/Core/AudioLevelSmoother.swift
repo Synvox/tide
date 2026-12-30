@@ -13,6 +13,19 @@ public final class AudioLevelMailbox: @unchecked Sendable {
     private var hasPending = false
     private var lastLevel: Float = 0
     private var lastSampleTime: TimeInterval = 0
+    private var spectrum = AudioSpectrum()
+
+    public var currentSpectrum: AudioSpectrum {
+        lock.lock()
+        defer { lock.unlock() }
+        return spectrum
+    }
+
+    public func submitSpectrum(_ value: AudioSpectrum) {
+        lock.lock()
+        spectrum = value
+        lock.unlock()
+    }
 
     public init() {}
 
@@ -51,6 +64,7 @@ public final class AudioLevelMailbox: @unchecked Sendable {
         hasPending = false
         lastLevel = 0
         lastSampleTime = 0
+        spectrum = AudioSpectrum()
         lock.unlock()
     }
 }

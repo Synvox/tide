@@ -31,7 +31,17 @@ public enum OverlayPhase: Equatable, Sendable {
 
 @MainActor
 public final class NotchOverlayModel: NSObject, ObservableObject {
-    @Published public var phase: OverlayPhase = .hidden
+    @Published public var phase: OverlayPhase = .hidden {
+        didSet {
+            if phase.isExpanded {
+                displayedPhase = phase
+            }
+        }
+    }
+    /// The last expanded state remains visible while the content fades out.
+    public private(set) var displayedPhase: OverlayPhase = .starting
+    @Published public var autoPasteActive: Bool = false
+    @Published public var audioSpectrum: AudioSpectrum?
     @Published public var isHandsFree: Bool = false
     @Published public var finalizedTranscript: String = ""
     @Published public var volatileTranscript: String = ""
@@ -64,6 +74,11 @@ public final class NotchOverlayModel: NSObject, ObservableObject {
 
     public var isLevelDisplayRunning: Bool {
         displayLink != nil || fallbackTimer != nil
+    }
+
+    public var handsFreeBadge: String {
+        let action = autoPasteActive ? "paste" : "copy"
+        return "\(hotkeyBadge) to \(action) · Esc cancels"
     }
 
     public override init() { super.init() }
@@ -108,6 +123,15 @@ public final class NotchOverlayModel: NSObject, ObservableObject {
         } else {
             level = CGFloat(levelMailbox.drain())
         }
+        let spectrum: AudioSpectrum
+        if demoLevelProvider != nil {
+            spectrum = AudioSpectrum.demo(at: ProcessInfo.processInfo.systemUptime - demoStart, level: Float(level))
+        } else {
+            spectrum = levelMailbox.currentSpectrum
+        }
+        if audioSpectrum != spectrum {
+            audioSpectrum = spectrum
+        }
         let bars = levelSmoother.advance(level: level)
         if abs(level - voiceLevel) > 0.002 {
             voiceLevel = level
@@ -124,6 +148,7 @@ public final class NotchOverlayModel: NSObject, ObservableObject {
 
     public func resetWaveform() {
         levelMailbox.reset()
+        audioSpectrum = nil
         levelSmoother.reset()
         waveformBars = levelSmoother.bars
         voiceLevel = 0

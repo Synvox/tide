@@ -1,3 +1,4 @@
+import AVFoundation
 import Carbon.HIToolbox
 import CoreGraphics
 import XCTest
@@ -602,9 +603,9 @@ final class TideTests: XCTestCase {
         XCTAssertEqual(NotchOverlayLayout.pillTopPadding(notchHeight: 0), 10)
 
         let fixed: [(OverlayPhase, CGFloat)] = [
-            (.hidden, 32), (.starting, 96), (.downloadingModel, 96),
-            (.inserted("Hello"), 84), (.copied("Hello"), 100),
-            (.permissionRequired(["Microphone"]), 108), (.error("Failed"), 108)
+            (.hidden, 32), (.starting, 56), (.downloadingModel, 56),
+            (.inserted("Hello"), 50), (.copied("Hello"), 68),
+            (.permissionRequired(["Microphone"]), 72), (.error("Failed"), 72)
         ]
         for (phase, expected) in fixed {
             XCTAssertEqual(
@@ -615,11 +616,11 @@ final class TideTests: XCTestCase {
         }
 
         let long = String(repeating: "this is a long dictation that keeps going ", count: 40)
-        let expectedChrome = 32 * 0.34 + 18 + 10 + NotchOverlayLayout.auroraHeight + 10 + 14
+        let expectedChrome = 32 * 0.34 + NotchOverlayLayout.auroraHeight + 10 + 14
         for phase: OverlayPhase in [.listening, .finalizing, .polishing] {
             XCTAssertEqual(
                 NotchOverlayLayout.pillHeight(phase: phase, finalized: "", volatile: "", metrics: external),
-                expectedChrome + 18,
+                expectedChrome + 2,
                 accuracy: 0.001
             )
             XCTAssertEqual(
@@ -988,4 +989,116 @@ final class TideTests: XCTestCase {
         XCTAssertFalse(engine.isCapturing)
         XCTAssertTrue(coordinator.permissionsSetupModel.isVisible)
     }
+
+    // MARK: Overlay presentation and aurora motion
+
+    func testEmptyListeningPanelRemovesInstructionalRow() {
+        let metrics = NotchMetrics(
+            screenFrame: CGRect(x: 0, y: 0, width: 1728, height: 1117),
+            notchWidth: 196, notchHeight: 38, hasPhysicalNotch: true
+        )
+        for phase: OverlayPhase in [.listening, .finalizing, .polishing] {
+            let empty = NotchOverlayLayout.pillHeight(phase: phase, finalized: "", volatile: "", metrics: metrics)
+            let chrome = NotchOverlayLayout.listeningChromeHeight(notchHeight: 38, hasPhysicalNotch: true)
+            XCTAssertLessThan(empty, chrome + 18)
+            XCTAssertEqual(empty, 42 + NotchOverlayLayout.auroraHeight + 26, accuracy: 0.001)
+        }
+    }
+
+    func testFixedPanelFitsEveryStateAndStaysAtTopOfScreen() {
+        let screen = CGRect(x: -1728, y: 200.5, width: 1728, height: 1117)
+        for physical in [false, true] {
+            let metrics = NotchMetrics(screenFrame: screen, notchWidth: 196, notchHeight: 38, hasPhysicalNotch: physical)
+            let frame = NotchOverlayLayout.fixedPanelFrame(metrics: metrics)
+            XCTAssertEqual(frame.maxY, screen.maxY, accuracy: 0.001)
+            XCTAssertEqual(frame.midX, screen.midX, accuracy: 1)
+            let long = String(repeating: "many words of dictation ", count: 100)
+            let phases: [OverlayPhase] = [
+                .starting, .downloadingModel, .listening, .finalizing, .polishing,
+                .copied("copy"), .inserted("insert"), .permissionRequired(["Microphone"]), .error("error")
+            ]
+            for phase in phases {
+                let height = NotchOverlayLayout.pillHeight(phase: phase, finalized: long, volatile: "", metrics: metrics)
+                XCTAssertGreaterThanOrEqual(frame.height, height + NotchOverlayLayout.shadowMargin)
+            }
+            XCTAssertGreaterThanOrEqual(frame.width, NotchOverlayLayout.expandedWidth)
+        }
+    }
+
+    @MainActor
+    func testOverlayPanelDoesNotResizeBetweenStates() {
+        let controller = NotchPanelController()
+        let initial = controller.panelFrame
+        controller.model.phase = .starting
+        controller.repositionOnPreferredScreen()
+        let shown = controller.panelFrame
+        controller.model.phase = .copied("hello")
+        controller.model.phase = .hidden
+        XCTAssertEqual(controller.panelFrame, shown)
+        if let initial, let shown {
+            XCTAssertEqual(initial.height, shown.height, accuracy: 0.001)
+        }
+        XCTAssertEqual(controller.model.displayedPhase, .copied("hello"))
+        XCTAssertEqual(shown?.maxY, controller.model.metrics.screenFrame.maxY)
+    }
+
+    @MainActor
+    func testHandsFreeBadgeMatchesDeliveryMode() {
+        let model = NotchOverlayModel()
+        model.hotkeyBadge = HotkeyOption.leftOption.shortBadge
+        XCTAssertEqual(model.handsFreeBadge, "Left ⌥ to copy · Esc cancels")
+        model.autoPasteActive = true
+        XCTAssertEqual(model.handsFreeBadge, "Left ⌥ to paste · Esc cancels")
+    }
+
+    func testAuroraRespondsToSpeechAndSettlesInSilence() {
+        var motion = AuroraMotion()
+        for _ in 0..<60 {
+            motion.advance(level: 0, spectrum: nil, deltaTime: 1.0 / 60.0)
+        }
+        XCTAssertEqual(motion.activity, 0, accuracy: 0.001)
+        XCTAssertEqual(motion.onsetCount, 0)
+        let quietAmplitude = motion.amplitude
+        let quietMotion = motion.motion
+
+        for _ in 0..<6 {
+            motion.advance(level: 0.9, spectrum: nil, deltaTime: 1.0 / 60.0)
+        }
+        XCTAssertGreaterThan(motion.activity, 0.5)
+        XCTAssertGreaterThan(motion.amplitude, quietAmplitude + 0.3)
+        XCTAssertEqual(motion.onsetCount, 1)
+        XCTAssertGreaterThan(motion.pulse, 0)
+        XCTAssertGreaterThan(motion.brightness, 1)
+
+        for _ in 0..<54 {
+            motion.advance(level: 0.9, spectrum: nil, deltaTime: 1.0 / 60.0)
+        }
+        XCTAssertEqual(motion.onsetCount, 1, "Sustained volume should not repeatedly trigger syllable kicks")
+        XCTAssertGreaterThan(abs(motion.motion.x - quietMotion.x), 1)
+
+        for _ in 0..<180 {
+            motion.advance(level: 0, spectrum: nil, deltaTime: 1.0 / 60.0)
+        }
+        XCTAssertLessThan(motion.activity, 0.01)
+        XCTAssertEqual(motion.amplitude, AuroraTuning.quietAmplitude, accuracy: 0.02)
+        XCTAssertEqual(motion.brightness, 1, accuracy: 0.02)
+    }
+
+    func testAudioSpectrumSeparatesLowAndHighFrequencies() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1))
+        func spectrum(_ frequency: Float) throws -> AudioSpectrum {
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2048))
+            buffer.frameLength = 2048
+            let samples = try XCTUnwrap(buffer.floatChannelData)[0]
+            for i in 0..<2048 {
+                samples[i] = 0.1 * sin(2 * Float.pi * frequency * Float(i) / 48000)
+            }
+            return AudioSpectrumAnalyzer().analyze(buffer)
+        }
+        let low = try spectrum(150)
+        let high = try spectrum(7000)
+        XCTAssertGreaterThan(low.low, low.high)
+        XCTAssertGreaterThan(high.high, high.low)
+    }
+
 }

@@ -92,7 +92,10 @@ public struct LiveWaveformView: View {
 
 public struct NotchOverlayView: View {
     @ObservedObject public var model: NotchOverlayModel
-    @State private var pulseDot = false
+    @State private var shapeExpanded = false
+    @State private var contentVisible = false
+    @State private var contentMounted = false
+    @State private var measuredBounds: [String: CGRect] = [:]
 
     public init(model: NotchOverlayModel) {
         self.model = model
@@ -102,112 +105,211 @@ public struct NotchOverlayView: View {
         model.phase.isExpanded
     }
 
-    private var targetWidth: CGFloat {
-        isExpanded ? NotchOverlayLayout.expandedWidth : model.metrics.notchWidth + 24
+    private var displayPhase: OverlayPhase {
+        model.phase.isExpanded ? model.phase : model.displayedPhase
     }
 
-    private var targetHeight: CGFloat {
+    private var targetWidth: CGFloat {
+        shapeExpanded ? NotchOverlayLayout.expandedWidth : model.metrics.notchWidth + 24
+    }
+
+    private var cueExtraHeight: CGFloat {
+        guard displayPhase != .hidden else { return 0 }
+        let handsFree = model.isHandsFree && (displayPhase == .listening || displayPhase == .starting)
+        let visible = handsFree || model.commandCue != nil || displayPhase == .polishing
+        guard visible else { return 0 }
+        if !hasTranscript, displayPhase == .listening || displayPhase == .finalizing || displayPhase == .polishing {
+            return 14
+        }
+        return 22
+    }
+
+    private var contentHeight: CGFloat {
         NotchOverlayLayout.pillHeight(
-            phase: model.phase,
+            phase: displayPhase,
             finalized: model.finalizedTranscript,
             volatile: model.volatileTranscript,
             metrics: model.metrics
-        )
+        ) + cueExtraHeight
+    }
+
+    private var targetHeight: CGFloat {
+        shapeExpanded ? contentHeight : model.metrics.notchHeight
     }
 
     private var hasTranscript: Bool {
         !model.finalizedTranscript.isEmpty || !model.volatileTranscript.isEmpty
     }
 
+    private var showsAurora: Bool {
+        switch displayPhase {
+        case .listening, .finalizing, .polishing: return true
+        default: return false
+        }
+    }
+
+    private var pill: NotchPillShape {
+        NotchPillShape(
+            topEarRadius: shapeExpanded ? 14 : 10,
+            bottomCornerRadius: shapeExpanded ? 24 : 12
+        )
+    }
+
+    private var ribbonBounds: CGRect {
+        if let measured = measuredBounds["ribbon"], measured.width > 1 {
+            return measured
+        }
+        return CGRect(
+            x: NotchOverlayLayout.horizontalPadding,
+            y: NotchOverlayLayout.pillTopPadding(metrics: model.metrics),
+            width: NotchOverlayLayout.transcriptWidth,
+            height: NotchOverlayLayout.auroraHeight
+        )
+    }
+
+    private var maximumContentHeight: CGFloat {
+        NotchOverlayLayout.fixedPanelFrame(metrics: model.metrics).height - NotchOverlayLayout.shadowMargin
+    }
+
     public var body: some View {
-        VStack(spacing: 0) {
+        ZStack(alignment: .top) {
             ZStack(alignment: .top) {
-                NotchPillShape(
-                    topEarRadius: isExpanded ? 14 : 10,
-                    bottomCornerRadius: isExpanded ? 24 : 12
-                )
-                .fill(Color.black)
-                .overlay(
-                    NotchPillShape(
-                        topEarRadius: isExpanded ? 14 : 10,
-                        bottomCornerRadius: isExpanded ? 24 : 12
-                    )
-                    .stroke(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.08), Color.white.opacity(0.16)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: isExpanded ? 0.75 : 0
-                    )
-                )
-                .shadow(color: Color.black.opacity(isExpanded ? 0.45 : 0.0), radius: 18, x: 0, y: 10)
+                pill.fill(Color.black)
 
-                if isExpanded {
-                    expandedContent
-                        .padding(.horizontal, 26)
-                        .padding(.top, NotchOverlayLayout.pillTopPadding(metrics: model.metrics))
-                        .padding(.bottom, 14)
-                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                if isExpanded || contentMounted {
+                    panelContent
                 }
-            }
-            .frame(width: targetWidth, height: targetHeight)
-            .opacity(isExpanded ? 1.0 : 0.0)
-            .animation(.spring(response: 0.34, dampingFraction: 0.80), value: isExpanded)
-            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: targetHeight)
 
-            Spacer(minLength: 0)
+                pill.stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.08), Color.white.opacity(0.16)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: shapeExpanded ? 0.75 : 0
+                )
+                .allowsHitTesting(false)
+            }
+            .frame(width: targetWidth, height: targetHeight, alignment: .top)
+            .clipShape(
+                AnimatedNotchClip(
+                    width: targetWidth,
+                    height: targetHeight,
+                    topEarRadius: shapeExpanded ? 14 : 10,
+                    bottomCornerRadius: shapeExpanded ? 24 : 12
+                )
+            )
+            .shadow(color: Color.black.opacity(shapeExpanded ? 0.45 : 0.0), radius: 18, x: 0, y: 10)
+            .opacity(shapeExpanded ? 1.0 : 0.0)
+            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: contentHeight)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // The black pill extends to the screen's top edge; content padding is applied above.
         .ignoresSafeArea()
-        .onAppear {
-            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
-                pulseDot = true
+        .task(id: isExpanded) {
+            await animatePresentation(expanded: isExpanded)
+        }
+    }
+
+    @MainActor
+    private func animatePresentation(expanded: Bool) async {
+        guard !Task.isCancelled else { return }
+        if expanded {
+            contentMounted = true
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                shapeExpanded = true
             }
+            do {
+                try await Task.sleep(nanoseconds: UInt64(NotchOverlayTiming.contentRevealDelay * 1_000_000_000))
+            } catch { return }
+            guard !Task.isCancelled, model.phase.isExpanded else { return }
+            withAnimation(.easeOut(duration: 0.16)) {
+                contentVisible = true
+            }
+        } else {
+            withAnimation(.easeOut(duration: NotchOverlayTiming.contentFadeOut)) {
+                contentVisible = false
+            }
+            do {
+                try await Task.sleep(nanoseconds: UInt64(NotchOverlayTiming.collapseDelay * 1_000_000_000))
+            } catch { return }
+            guard !Task.isCancelled, !model.phase.isExpanded else { return }
+            withAnimation(.spring(response: 0.31, dampingFraction: 0.92)) {
+                shapeExpanded = false
+            }
+            do {
+                let remaining = NotchOverlayTiming.contentFadeOut - NotchOverlayTiming.collapseDelay
+                try await Task.sleep(nanoseconds: UInt64(max(0, remaining) * 1_000_000_000))
+            } catch { return }
+            guard !Task.isCancelled, !model.phase.isExpanded else { return }
+            // Unmounting removes the Metal view and invalidates its render timer.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                contentMounted = false
+            }
+        }
+    }
+
+    private var panelContent: some View {
+        ZStack(alignment: .top) {
+            expandedContent
+                .padding(.horizontal, NotchOverlayLayout.horizontalPadding)
+                .padding(.top, NotchOverlayLayout.pillTopPadding(metrics: model.metrics))
+                .padding(.bottom, 14)
+                .frame(width: NotchOverlayLayout.expandedWidth, alignment: .top)
+                .shadow(color: showsAurora ? Color.black.opacity(0.8) : Color.clear, radius: 2, x: 0, y: 1)
+                .background(alignment: .top) {
+                    if showsAurora && AuroraWaveformView.isAvailable {
+                        // Full-size background preserves top-to-bottom coordinates without
+                        // affecting the layout of the text above it.
+                        GeometryReader { _ in
+                            AuroraWaveformView(
+                                level: model.voiceLevel,
+                                isActive: displayPhase == .listening,
+                                rendering: isExpanded || contentMounted,
+                                spectrum: model.audioSpectrum,
+                                ribbon: ribbonBounds,
+                                textTop: hasTranscript
+                                    ? (measuredBounds["text"]?.minY ?? ribbonBounds.maxY + 10)
+                                    : nil
+                            )
+                            .frame(
+                                width: NotchOverlayLayout.expandedWidth,
+                                height: maximumContentHeight,
+                                alignment: .top
+                            )
+                        }
+                        .transition(.opacity)
+                    }
+                }
+
+            cueOverlay
+        }
+        .frame(width: NotchOverlayLayout.expandedWidth, alignment: .top)
+        .coordinateSpace(name: "tidePanelContent")
+        .onPreferenceChange(OverlayBoundsKey.self) { bounds in
+            measuredBounds = bounds
+        }
+        .opacity(contentVisible ? 1 : 0)
+        .scaleEffect(contentVisible ? 1 : 0.96, anchor: .top)
+        .allowsHitTesting(isExpanded && contentVisible)
+        .transition(.identity)
+    }
+
+    private func measure(_ name: String) -> some View {
+        GeometryReader { geometry in
+            Color.clear.preference(
+                key: OverlayBoundsKey.self,
+                value: [name: geometry.frame(in: .named("tidePanelContent"))]
+            )
         }
     }
 
     @ViewBuilder
     private var expandedContent: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // Top status bar
-            HStack(spacing: 8) {
-                statusIndicator
-                Text(statusTitle)
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.92))
-
-                if model.isHandsFree && (model.phase == .listening || model.phase == .starting) {
-                    Label("Hands-free", systemImage: "lock.fill")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color(red: 1.0, green: 0.78, blue: 0.35))
-                        .padding(.horizontal, 6.5)
-                        .padding(.vertical, 2)
-                        .background(Color.orange.opacity(0.18), in: Capsule())
-                }
-
-                Spacer()
-
-                if let cue = model.commandCue {
-                    Text(cue)
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color(red: 0.62, green: 0.86, blue: 1.0))
-                        .padding(.horizontal, 6.5)
-                        .padding(.vertical, 2)
-                        .background(Color.blue.opacity(0.22), in: Capsule())
-                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                }
-
-                Text(model.isHandsFree && model.phase == .listening ? "Press \(model.hotkeyBadge) to finish" : model.hotkeyBadge)
-                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.55))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2.5)
-                    .background(Color.white.opacity(0.10), in: Capsule())
-            }
-
-            switch model.phase {
+            switch displayPhase {
             case .starting:
                 HStack(spacing: 10) {
                     ProgressView()
@@ -222,34 +324,23 @@ public struct NotchOverlayView: View {
 
             case .listening, .finalizing, .polishing:
                 HStack(spacing: 14) {
-                    AuroraWaveformView(
-                        level: model.voiceLevel,
-                        isActive: model.phase == .listening
-                    )
-                    .frame(maxWidth: .infinity, alignment: .center)
-                }
-
-                if model.phase == .polishing {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(.white)
-                        Text("Polishing…")
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.75))
+                    if AuroraWaveformView.isAvailable {
+                        // Reserves the ribbon's original position; the aurora itself is
+                        // rendered across the entire panel behind this content.
+                        Color.clear
+                            .frame(height: NotchOverlayLayout.auroraHeight)
+                            .background(measure("ribbon"))
+                    } else {
+                        LiveWaveformView(
+                            bars: Array(repeating: max(0.08, model.voiceLevel), count: 28),
+                            isActive: displayPhase == .listening
+                        )
                     }
                 }
 
                 if hasTranscript {
                     transcriptLine
-                } else if model.phase == .polishing {
-                    EmptyView()
-                } else {
-                    Text(model.isHandsFree ? "Speak now — press \(model.hotkeyBadge) to finish · Esc to cancel" : "Speak now — release \(model.hotkeyBadge) to insert")
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(.white.opacity(0.48))
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .lineLimit(1)
+                        .background(measure("text"))
                 }
 
             case .downloadingModel:
@@ -336,45 +427,54 @@ public struct NotchOverlayView: View {
         .animation(.easeOut(duration: 0.25), value: model.commandCue)
     }
 
-    @ViewBuilder
-    private var statusIndicator: some View {
-        switch model.phase {
-        case .listening:
-            Circle()
-                .fill(Color(red: 1.0, green: 0.27, blue: 0.27))
-                .frame(width: 8, height: 8)
-                .shadow(color: Color.red.opacity(pulseDot ? 0.85 : 0.25), radius: pulseDot ? 6 : 2)
-                .scaleEffect(pulseDot ? 1.15 : 0.90)
-        case .starting, .finalizing, .polishing, .downloadingModel:
-            Circle()
-                .fill(Color.orange)
-                .frame(width: 8, height: 8)
-        case .inserted, .copied:
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color.green)
-        case .permissionRequired, .error:
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Color.orange)
-        case .hidden:
-            EmptyView()
-        }
-    }
+    private var cueOverlay: some View {
+        HStack(spacing: 8) {
+            if model.isHandsFree && (displayPhase == .listening || displayPhase == .starting) {
+                Label(model.handsFreeBadge, systemImage: "lock.fill")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color(red: 1.0, green: 0.78, blue: 0.35))
+                    .lineLimit(1)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2)
+                    .background(Color.black.opacity(0.55), in: Capsule())
+                    .background(Color.orange.opacity(0.18), in: Capsule())
+                    .transition(.opacity)
+            }
 
-    private var statusTitle: String {
-        switch model.phase {
-        case .starting: return "Starting…"
-        case .listening: return "Listening"
-        case .finalizing: return "Transcribing…"
-        case .polishing: return "Polishing…"
-        case .downloadingModel: return "Downloading Model"
-        case .inserted: return "Inserted"
-        case .copied: return "Copied"
-        case .permissionRequired: return "Permissions Required"
-        case .error: return "Dictation Error"
-        case .hidden: return ""
+            Spacer(minLength: 8)
+
+            if displayPhase == .polishing {
+                HStack(spacing: 5) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(.white)
+                    Text("Polishing…")
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(Color.black.opacity(0.55), in: Capsule())
+                .transition(.opacity)
+            }
+
+            if let cue = model.commandCue {
+                Text(cue)
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color(red: 0.62, green: 0.86, blue: 1.0))
+                    .lineLimit(1)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2)
+                    .background(Color.black.opacity(0.55), in: Capsule())
+                    .background(Color.blue.opacity(0.22), in: Capsule())
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
         }
+        .padding(.horizontal, NotchOverlayLayout.horizontalPadding)
+        .padding(.bottom, 8)
+        .frame(width: NotchOverlayLayout.expandedWidth, height: contentHeight, alignment: .bottom)
+        .allowsHitTesting(false)
+        .animation(.easeOut(duration: 0.18), value: model.commandCue)
     }
 }
 
@@ -437,5 +537,39 @@ private struct TranscriptPreview: View {
             return Text(volatile)
                 .foregroundColor(.white.opacity(0.68))
         }
+    }
+}
+
+private struct OverlayBoundsKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] { [:] }
+
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+/// Clip that animates the same dimensions and corners as the black background.
+private struct AnimatedNotchClip: Shape {
+    var width: CGFloat
+    var height: CGFloat
+    var topEarRadius: CGFloat
+    var bottomCornerRadius: CGFloat
+
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>> {
+        get {
+            AnimatablePair(AnimatablePair(width, height), AnimatablePair(topEarRadius, bottomCornerRadius))
+        }
+        set {
+            width = newValue.first.first
+            height = newValue.first.second
+            topEarRadius = newValue.second.first
+            bottomCornerRadius = newValue.second.second
+        }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let bounds = CGRect(x: rect.midX - max(0, width) / 2, y: rect.minY, width: max(0, width), height: max(0, height))
+        return NotchPillShape(topEarRadius: topEarRadius, bottomCornerRadius: bottomCornerRadius)
+            .path(in: bounds)
     }
 }

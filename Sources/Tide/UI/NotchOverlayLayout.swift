@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 /// Shared layout math for the expanded notch pill so SwiftUI content and the hosting
-/// NSPanel agree on the pill's size (the panel is resized to match, so nothing clips).
+/// NSPanel agree on the pill's size. The panel stays at its maximum size, pinned to the top.
 public enum NotchOverlayLayout {
     public static let expandedWidth: CGFloat = 470
     public static let horizontalPadding: CGFloat = 26
@@ -10,7 +10,7 @@ public enum NotchOverlayLayout {
     public static let shadowMargin: CGFloat = 36
     public static let maxTranscriptLines = 6
     /// Height of the aurora visualizer area.
-    public static let auroraHeight: CGFloat = 64
+    public static let auroraHeight: CGFloat = 80
     public static let transcriptFontSize: CGFloat = 13.5
 
     public static var transcriptFont: NSFont {
@@ -77,10 +77,10 @@ public enum NotchOverlayLayout {
         pillTopPadding(notchHeight: metrics.notchHeight, hasPhysicalNotch: metrics.hasPhysicalNotch)
     }
 
-    /// Height of everything above the transcript while listening: top padding, status row,
-    /// waveform and the spacing between them.
+    /// Height of everything above the transcript while listening: top padding,
+    /// aurora, spacing and bottom padding.
     public static func listeningChromeHeight(notchHeight: CGFloat, hasPhysicalNotch: Bool = false) -> CGFloat {
-        pillTopPadding(notchHeight: notchHeight, hasPhysicalNotch: hasPhysicalNotch) + 18 + 10 + auroraHeight + 10 + 14
+        pillTopPadding(notchHeight: notchHeight, hasPhysicalNotch: hasPhysicalNotch) + auroraHeight + 10 + 14
     }
 
     public static func pillHeight(
@@ -113,20 +113,35 @@ public enum NotchOverlayLayout {
         case .hidden:
             return notchHeight
         case .starting, .downloadingModel:
-            return 96 + extraTop
+            return 56 + extraTop
         case .listening, .finalizing, .polishing:
-            let chrome = listeningChromeHeight(notchHeight: notchHeight, hasPhysicalNotch: hasPhysicalNotch)
             if finalized.isEmpty && volatile.isEmpty {
-                return chrome + 18
+                // No instructional line: leave only a little room beneath the aurora.
+                return pillTopPadding(notchHeight: notchHeight, hasPhysicalNotch: hasPhysicalNotch)
+                    + auroraHeight + 26
             }
+            let chrome = listeningChromeHeight(notchHeight: notchHeight, hasPhysicalNotch: hasPhysicalNotch)
             return chrome + transcriptViewportHeight(finalized: finalized, volatile: volatile)
         case .inserted:
-            return 84 + extraTop
+            return 50 + extraTop
         case .copied:
-            return 100 + extraTop
+            return 68 + extraTop
         case .permissionRequired, .error:
-            return 108 + extraTop
+            return 72 + extraTop
         }
+    }
+
+    /// Largest footprint of any expanded state. Keeping the window at this size avoids
+    /// AppKit window resizing while the SwiftUI shape animates.
+    public static func fixedPanelFrame(metrics: NotchMetrics) -> CGRect {
+        let listening = listeningChromeHeight(
+            notchHeight: metrics.notchHeight,
+            hasPhysicalNotch: metrics.hasPhysicalNotch
+        ) + maxTranscriptHeight + 24
+        let extraTop = pillTopPadding(metrics: metrics) - pillTopPadding(notchHeight: metrics.notchHeight)
+        let maximum = max(listening, 108 + extraTop, metrics.notchHeight)
+        // Extra room for the slight overshoot of the opening spring.
+        return panelFrame(metrics: metrics, pillHeight: ceil(maximum) + 12)
     }
 
     /// Frame of the hosting panel: top-anchored to the screen's top edge, centered,
@@ -136,6 +151,7 @@ public enum NotchOverlayLayout {
         let height = max(pillHeight, metrics.notchHeight) + shadowMargin
         let originX = metrics.screenFrame.midX - width / 2.0
         let originY = metrics.screenFrame.maxY - height
-        return CGRect(x: round(originX), y: round(originY), width: round(width), height: round(height))
+        let roundedHeight = round(height)
+        return CGRect(x: round(originX), y: metrics.screenFrame.maxY - roundedHeight, width: round(width), height: roundedHeight)
     }
 }

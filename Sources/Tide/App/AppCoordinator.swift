@@ -22,6 +22,7 @@ public final class AppCoordinator: ObservableObject {
         didSet {
             defaults.set(autoPasteEnabled, forKey: Self.autoPasteDefaultsKey)
             permissionsSetupModel.updateConfiguration(hotkey: selectedHotkey, autoPasteEnabled: autoPasteEnabled)
+            refreshOverlayDeliveryMode()
             if autoPasteEnabled && !permissionProvider.snapshot.accessibilityGranted {
                 permissionProvider.promptAccessibility()
             }
@@ -70,6 +71,7 @@ public final class AppCoordinator: ObservableObject {
     private var pendingRestartAfterStop: Bool = false
     private var dismissTask: Task<Void, Never>?
     private var demoTimer: Timer?
+    private var demoSequenceTask: Task<Void, Never>?
     private var demoTick: Double = 0
     private var terminateObserver: NSObjectProtocol?
 
@@ -120,6 +122,11 @@ public final class AppCoordinator: ObservableObject {
         self.hotkeyMonitor = GlobalHotkeyMonitor(hotkey: savedHotkey)
 
         self.panelController.model.hotkeyBadge = savedHotkey.shortBadge
+        self.panelController.model.autoPasteActive = PasteModeSelector.mode(
+            autoPasteEnabled: defaults.bool(forKey: Self.autoPasteDefaultsKey),
+            accessibilityGranted: resolvedPermissions.snapshot.accessibilityGranted
+        ) == .autoPaste
+        self.speechEngine.spectrumRelay?.connect(self.panelController.model.levelMailbox)
         refreshSmartCorrectionAvailability()
         self.panelController.model.onOpenPermissions = { [weak self] in
             self?.openPermissionsSetup()
@@ -153,7 +160,7 @@ public final class AppCoordinator: ObservableObject {
 
         let shouldAutoPresent = autoPresentPermissionsOnLaunch ?? !isRunningTests
         if ProcessInfo.processInfo.arguments.contains("--demo-overlay") {
-            startDemoPreview()
+            configureDemoFromArguments()
         } else if shouldAutoPresent {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
                 self?.evaluateLaunchPermissionsSetup()
@@ -194,12 +201,94 @@ public final class AppCoordinator: ObservableObject {
     public func stopDemoPreview() {
         demoTimer?.invalidate()
         demoTimer = nil
+        demoSequenceTask?.cancel()
+        demoSequenceTask = nil
         isDemoPreviewActive = false
         statusSummary = "Ready"
         panelController.model.isHandsFree = false
         panelController.model.phase = .hidden
         panelController.model.stopLevelDisplay()
         panelController.model.resetWaveform()
+    }
+
+    private func refreshOverlayDeliveryMode() {
+        panelController.model.autoPasteActive = PasteModeSelector.mode(
+            autoPasteEnabled: autoPasteEnabled,
+            accessibilityGranted: permissionProvider.snapshot.accessibilityGranted
+        ) == .autoPaste
+    }
+
+    /// Preview-only launch options for inspecting animation frames without using the microphone.
+    /// --demo-state listening|empty|handsfree|starting|transcribing|polishing|copied|scratched|permissions
+    /// --demo-delay seconds before opening; --demo-collapse seconds until closing.
+    private func configureDemoFromArguments() {
+        let args = ProcessInfo.processInfo.arguments
+        func value(_ name: String) -> String? {
+            guard let i = args.firstIndex(of: name), args.indices.contains(i + 1) else { return nil }
+            return args[i + 1]
+        }
+        let state = value("--demo-state") ?? "listening"
+        let delay = max(0, Double(value("--demo-delay") ?? "") ?? 0)
+        let collapse = Double(value("--demo-collapse") ?? "")
+
+        let show: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            self.refreshOverlayDeliveryMode()
+            if delay > 0 {
+                self.repositionDemoPanel()
+            }
+            self.startDemoPreview()
+            let overlay = self.panelController.model
+            switch state {
+            case "empty":
+                overlay.finalizedTranscript = ""
+                overlay.volatileTranscript = ""
+            case "handsfree":
+                overlay.isHandsFree = true
+                overlay.finalizedTranscript = ""
+                overlay.volatileTranscript = ""
+            case "starting":
+                overlay.finalizedTranscript = ""
+                overlay.volatileTranscript = ""
+                overlay.phase = .starting
+            case "transcribing":
+                overlay.phase = .finalizing
+            case "polishing":
+                overlay.phase = .polishing
+            case "copied":
+                overlay.phase = .copied(overlay.finalizedTranscript)
+            case "scratched":
+                overlay.commandCue = "Scratched"
+                overlay.commandRemovedText = "This was a mistake."
+            case "permissions":
+                overlay.phase = .permissionRequired(["Microphone"])
+            default:
+                break
+            }
+        }
+
+        if delay == 0 {
+            show()
+        }
+        guard delay > 0 || collapse != nil else { return }
+        demoSequenceTask = Task { @MainActor [weak self] in
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                show()
+            }
+            if let collapse, collapse >= 0 {
+                try? await Task.sleep(nanoseconds: UInt64(collapse * 1_000_000_000))
+                guard !Task.isCancelled, let self else { return }
+                // Clear the stored task before stopping so the current task stays valid.
+                self.demoSequenceTask = nil
+                self.stopDemoPreview()
+            }
+        }
+    }
+
+    private func repositionDemoPanel() {
+        panelController.repositionOnPreferredScreen()
     }
 
     public func beginDictation() {
@@ -230,6 +319,7 @@ public final class AppCoordinator: ObservableObject {
         panelController.model.finalizedTranscript = ""
         panelController.model.volatileTranscript = ""
         panelController.model.resetWaveform()
+        refreshOverlayDeliveryMode()
         panelController.model.phase = .starting
         panelController.model.startLevelDisplay()
 

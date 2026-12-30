@@ -3,28 +3,31 @@ import Metal
 import QuartzCore
 import SwiftUI
 
-/// Aurora voice visualizer: three luminous spectral ribbons rendered by a Metal fragment shader.
+/// Aurora voice visualizer rendered across the whole notch panel, behind its text.
 ///
-/// The shader (Sources/Tide/UI/Strands.metal, bundled as a resource) is compiled at runtime with
-/// `MTLDevice.makeLibrary(source:)`, so building Tide does not require Xcode's optional Metal toolchain. Falls back to the classic bar
-/// waveform (`LiveWaveformView`) if Metal is unavailable or the shader fails to compile.
-public struct AuroraWaveformView: View {
-    public let level: CGFloat
-    public let isActive: Bool
+/// Strands.metal.txt is compiled at runtime with \`MTLDevice.makeLibrary(source:)\`,
+/// so building Tide does not require Xcode's optional Metal toolchain.
+struct AuroraWaveformView: View {
+    let level: CGFloat
+    let isActive: Bool
+    let rendering: Bool
+    let spectrum: AudioSpectrum?
+    let ribbon: CGRect
+    let textTop: CGFloat?
 
-    public init(level: CGFloat, isActive: Bool) {
-        self.level = level
-        self.isActive = isActive
-    }
+    static var isAvailable: Bool { AuroraRenderer.shared != nil }
 
-    public var body: some View {
-        if AuroraRenderer.shared != nil {
-            AuroraMetalView(level: level, isActive: isActive)
-                .frame(height: NotchOverlayLayout.auroraHeight)
-                .allowsHitTesting(false)
-        } else {
-            LiveWaveformView(bars: Array(repeating: max(0.08, level), count: 28), isActive: isActive)
-        }
+    var body: some View {
+        AuroraMetalView(
+            level: level,
+            isActive: isActive,
+            rendering: rendering,
+            spectrum: spectrum,
+            ribbon: ribbon,
+            textTop: textTop
+        )
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -61,57 +64,75 @@ final class AuroraRenderer {
 struct AuroraMetalView: NSViewRepresentable {
     let level: CGFloat
     let isActive: Bool
+    let rendering: Bool
+    let spectrum: AudioSpectrum?
+    let ribbon: CGRect
+    let textTop: CGFloat?
 
     func makeNSView(context: Context) -> AuroraNSView {
-        AuroraNSView()
+        let view = AuroraNSView()
+        configure(view)
+        return view
     }
 
     func updateNSView(_ view: AuroraNSView, context: Context) {
-        view.targetLevel = Float(level)
-        view.isActive = isActive
+        configure(view)
+    }
+
+    private func configure(_ view: AuroraNSView) {
+        view.targetLevel = isActive ? Float(level) : 0
+        view.spectrum = isActive ? spectrum : nil
+        view.ribbon = ribbon
+        view.textTop = textTop
+        view.setRendering(rendering)
     }
 
     static func dismantleNSView(_ view: AuroraNSView, coordinator: ()) {
-        view.stop()
+        view.setRendering(false)
     }
 }
 
 final class AuroraNSView: NSView {
     var targetLevel: Float = 0
-    var isActive: Bool = true
-    /// Strands motion state (ported from the React Bits per-frame JS).
-    private var activity: Float = 0
-    private var pace: Float = 0
-    private var clock: Float = 0
+    var spectrum: AudioSpectrum?
+    var ribbon: CGRect = .zero
+    var textTop: CGFloat?
+    private var renderingEnabled = true
+    private var motionState = AuroraMotion()
     private var introStart = CACurrentMediaTime()
-    static let idleEnergy: Float = 0.25
-    static let speed: Float = 1
     private var metalLayer: CAMetalLayer?
     private var timer: Timer?
-    private let startTime = CACurrentMediaTime()
     private var lastFrame = CACurrentMediaTime()
+
+    var isRendering: Bool { timer != nil }
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
-        guard let renderer = AuroraRenderer.shared else { return }
+        guard let renderer = AuroraRenderer.shared else {
+            wantsLayer = true
+            return
+        }
         let layer = CAMetalLayer()
         layer.device = renderer.device
         layer.pixelFormat = .bgra8Unorm
         layer.framebufferOnly = true
         layer.isOpaque = false
-        layer.backgroundColor = NSColor.black.cgColor
+        layer.backgroundColor = NSColor.clear.cgColor
         self.layer = layer
+        wantsLayer = true
         metalLayer = layer
+        layerContentsRedrawPolicy = .duringViewResize
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window != nil {
-            introStart = CACurrentMediaTime()
-            lastFrame = introStart
             start()
         } else {
             stop()
@@ -128,6 +149,15 @@ final class AuroraNSView: NSView {
         updateDrawableSize()
     }
 
+    func setRendering(_ enabled: Bool) {
+        renderingEnabled = enabled
+        if enabled {
+            start()
+        } else {
+            stop()
+        }
+    }
+
     private func updateDrawableSize() {
         guard let metalLayer else { return }
         let scale = window?.backingScaleFactor ?? 2
@@ -139,9 +169,16 @@ final class AuroraNSView: NSView {
     }
 
     private func start() {
-        guard timer == nil, metalLayer != nil else { return }
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.draw() }
+        guard renderingEnabled, window != nil, timer == nil, metalLayer != nil else { return }
+        lastFrame = CACurrentMediaTime()
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else {
+                    timer.invalidate()
+                    return
+                }
+                self.draw()
+            }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
@@ -153,9 +190,8 @@ final class AuroraNSView: NSView {
     }
 
     private func draw() {
-        guard let renderer = AuroraRenderer.shared, let metalLayer,
+        guard renderingEnabled, let renderer = AuroraRenderer.shared, let metalLayer,
               bounds.width > 1, bounds.height > 1 else { return }
-        // Hidden (collapsed) panels stop rendering.
         if let window, !window.isVisible || window.alphaValue < 0.01 { return }
         updateDrawableSize()
         guard let drawable = metalLayer.nextDrawable() else { return }
@@ -164,29 +200,23 @@ final class AuroraNSView: NSView {
         let dt = Float(min(0.05, max(0, now - lastFrame)))
         lastFrame = now
 
-        // intro: 1 - (1 - clamp(elapsed / 1.4, 0, 1))^3
         let introT = Float(min(1, max(0, (now - introStart) / 1.4)))
         let intro = 1 - pow(1 - introT, 3)
+        motionState.advance(level: targetLevel, spectrum: spectrum, deltaTime: dt)
 
-        let voice = min(max(targetLevel, 0), 1)
-        let target = min(1.2, max(Self.idleEnergy, voice))
-        activity += (target - activity) * (1 - exp(-dt / (target > activity ? 0.12 : 0.4)))
-        pace += (min(1, activity) - pace) * (1 - exp(-dt / 0.8))
-        clock += dt * Self.speed * (0.6 + 1.6 * pace)
-
-        let c = clock
-        let sway = 0.75 + 0.45 * pace
-        let motion = SIMD3<Float>(
-            (0.26 * sin(0.53 * c) + 0.10 * sin(1.19 * c + 1.3)) * sway,
-            1 + (0.06 * sin(0.71 * c) + 0.035 * sin(1.37 * c + 0.4)) * sway,
-            0.06 * sin(0.41 * c + 2) * sway
-        )
-
+        let m = motionState.motion
+        let scale = Float(window?.backingScaleFactor ?? 2)
         var uniforms = AuroraUniforms(
-            size: SIMD2<Float>(Float(metalLayer.drawableSize.width), Float(metalLayer.drawableSize.height)),
-            motion: motion,
-            level: min(max(activity, 0), 1),
-            intro: intro
+            canvas: SIMD4<Float>(Float(drawable.texture.width), Float(drawable.texture.height), scale, 0),
+            ribbon: SIMD4<Float>(Float(ribbon.midX), Float(ribbon.midY), Float(max(1, ribbon.width)), 0),
+            motion: SIMD4<Float>(m.x, m.y, m.z, motionState.glintPhase),
+            shape: SIMD4<Float>(motionState.shaderLevel, intro, motionState.amplitude, motionState.waviness),
+            light: SIMD4<Float>(
+                motionState.spread,
+                motionState.brightness,
+                Float(ribbon.minY - 10),
+                textTop.map { Float($0) } ?? -1
+            )
         )
 
         let pass = MTLRenderPassDescriptor()
@@ -207,10 +237,11 @@ final class AuroraNSView: NSView {
 }
 
 struct AuroraUniforms {
-    var size: SIMD2<Float>
-    var motion: SIMD3<Float>
-    var level: Float
-    var intro: Float
+    var canvas: SIMD4<Float>
+    var ribbon: SIMD4<Float>
+    var motion: SIMD4<Float>
+    var shape: SIMD4<Float>
+    var light: SIMD4<Float>
 }
 
 enum AuroraShaderSource {

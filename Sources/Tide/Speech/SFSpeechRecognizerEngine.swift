@@ -3,6 +3,7 @@ import Foundation
 import Speech
 
 public final class SFSpeechRecognizerEngine: SpeechEngine, @unchecked Sendable {
+    public let spectrumRelay: AudioSpectrumRelay? = AudioSpectrumRelay()
     public let displayName = "SFSpeechRecognizer (On-Device)"
     public let isOnDevice = true
 
@@ -92,8 +93,11 @@ public final class SFSpeechRecognizerEngine: SpeechEngine, @unchecked Sendable {
                 }
             }
 
+            let spectrumRelay = self.spectrumRelay
+            let spectrumAnalyzer = AudioSpectrumAnalyzer()
             inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
                 let level = AudioLevelSmoother.normalizedLevel(from: buffer)
+                spectrumRelay?.send(spectrumAnalyzer.analyze(buffer))
                 onAudioLevel(level)
                 request.append(buffer)
             }

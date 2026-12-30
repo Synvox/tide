@@ -4,6 +4,7 @@ import Speech
 
 @available(macOS 26.0, *)
 public actor SpeechAnalyzerEngine: SpeechEngine {
+    public nonisolated let spectrumRelay: AudioSpectrumRelay? = AudioSpectrumRelay()
     public nonisolated let displayName = "Apple SpeechAnalyzer (On-Device)"
     public nonisolated let isOnDevice = true
 
@@ -100,8 +101,11 @@ public actor SpeechAnalyzerEngine: SpeechEngine {
             self.transcriber = transcriber
             self.inputContinuation = continuationRef
 
+            let spectrumRelay = self.spectrumRelay
+            let spectrumAnalyzer = AudioSpectrumAnalyzer()
             inputNode.installTap(onBus: 0, bufferSize: 1024, format: hardwareFormat) { buffer, _ in
                 let level = AudioLevelSmoother.normalizedLevel(from: buffer)
+                spectrumRelay?.send(spectrumAnalyzer.analyze(buffer))
                 onAudioLevel(level)
 
                 if let converter = converter {
