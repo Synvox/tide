@@ -7,6 +7,9 @@ public final class NotchPanelController {
     public let model: NotchOverlayModel
     private var panel: NotchPanel?
     private var hostingView: NSHostingView<NotchOverlayView>?
+    /// Transparent window directly below the panel that carries the aurora and outer shadow.
+    private var auroraPanel: NotchPanel?
+    private var auroraHostingView: NSHostingView<AuroraBackdropView>?
     private var screenObserver: NSObjectProtocol?
     private var phaseCancellable: AnyCancellable?
     private var hideWorkItem: DispatchWorkItem?
@@ -27,6 +30,18 @@ public final class NotchPanelController {
         panel?.frame
     }
 
+    public var isAuroraWindowVisible: Bool {
+        auroraPanel?.isVisible ?? false
+    }
+
+    public var auroraWindowLevel: NSWindow.Level? {
+        auroraPanel?.level
+    }
+
+    public var panelLevel: NSWindow.Level? {
+        panel?.level
+    }
+
     private func setupPanel() {
         let screen = NotchGeometry.preferredScreen()
         let metrics = screen.map { NotchGeometry.metrics(for: $0) } ?? model.metrics
@@ -45,6 +60,19 @@ public final class NotchPanelController {
 
         self.panel = panel
         self.hostingView = host
+
+        let aurora = NotchPanel(contentRect: frame)
+        aurora.level = NSWindow.Level(rawValue: panel.level.rawValue - 1)
+        aurora.ignoresMouseEvents = true
+        let auroraHost = NSHostingView(rootView: AuroraBackdropView(model: model))
+        auroraHost.sizingOptions = []
+        auroraHost.safeAreaRegions = []
+        auroraHost.frame = NSRect(origin: .zero, size: frame.size)
+        auroraHost.autoresizingMask = [.width, .height]
+        aurora.contentView = auroraHost
+        self.auroraPanel = aurora
+        self.auroraHostingView = auroraHost
+
         syncPanelFrame()
     }
 
@@ -71,14 +99,17 @@ public final class NotchPanelController {
     private func syncPanelFrame() {
         guard let panel else { return }
         let desired = NotchOverlayLayout.fixedPanelFrame(metrics: model.metrics)
-        guard panel.frame != desired else { return }
+        guard panel.frame != desired || auroraPanel?.frame != desired else { return }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0
             context.allowsImplicitAnimation = false
             panel.setFrame(desired, display: false, animate: false)
+            auroraPanel?.setFrame(desired, display: false, animate: false)
         }
         hostingView?.frame = NSRect(origin: .zero, size: desired.size)
         hostingView?.layoutSubtreeIfNeeded()
+        auroraHostingView?.frame = NSRect(origin: .zero, size: desired.size)
+        auroraHostingView?.layoutSubtreeIfNeeded()
     }
 
     public func repositionOnPreferredScreen() {
@@ -105,7 +136,7 @@ public final class NotchPanelController {
                 syncPanelFrame()
             } else {
                 repositionOnPreferredScreen()
-                panel.orderFrontRegardless()
+                showWindows()
             }
             if phase.allowsPointerInteraction {
                 updatePointerInteraction()
@@ -124,9 +155,21 @@ public final class NotchPanelController {
                 self.hideWorkItem = nil
                 // The window is already transparent and its shape has collapsed.
                 self.panel?.orderOut(nil)
+                self.auroraPanel?.orderOut(nil)
             }
             hideWorkItem = work
             DispatchQueue.main.asyncAfter(deadline: .now() + NotchOverlayTiming.hideDelay, execute: work)
+        }
+    }
+
+    /// Shows the aurora window directly beneath the dictation panel.
+    private func showWindows() {
+        guard let panel else { return }
+        if let auroraPanel {
+            auroraPanel.orderFrontRegardless()
+            panel.order(.above, relativeTo: auroraPanel.windowNumber)
+        } else {
+            panel.orderFrontRegardless()
         }
     }
 

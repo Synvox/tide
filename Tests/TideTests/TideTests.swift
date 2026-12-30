@@ -1129,7 +1129,7 @@ final class TideTests: XCTestCase {
             )
         }
         XCTAssertEqual(NotchOverlayLayout.panelOpacity(progress: 0), 1)
-        XCTAssertEqual(NotchOverlayLayout.panelOpacity(progress: 1), 0.40, accuracy: 0.0001)
+        XCTAssertEqual(NotchOverlayLayout.panelOpacity(progress: 1), 0.62, accuracy: 0.0001)
         var previous = 1.0
         for step in 1...100 {
             let value = NotchOverlayLayout.panelOpacity(progress: Double(step) / 100)

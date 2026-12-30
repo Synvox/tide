@@ -173,83 +173,20 @@ public struct NotchOverlayView: View {
 
     public var body: some View {
         let canvas = NotchOverlayLayout.fixedPanelFrame(metrics: model.metrics).size
-        let top = NotchOverlayLayout.pillTopPadding(metrics: model.metrics)
-        let textBottom = top + NotchOverlayLayout.transcriptViewportHeight(
-            finalized: model.finalizedTranscript,
-            volatile: model.volatileTranscript
-        ) + ((model.commandCue != nil && !model.commandRemovedText.isEmpty) ? 19 : 0)
-
         return ZStack(alignment: .top) {
-            // Cast the shadow behind the aurora. Only the outer shadow is drawn,
-            // so it neither covers nor darkens the ribbons.
-            pill.fill(Color.black)
-                .frame(width: targetWidth, height: targetHeight, alignment: .top)
-                .shadow(color: Color.black.opacity(shapeExpanded ? 0.30 : 0.0), radius: 12, x: 0, y: 6)
-                .mask {
-                    OuterNotchMask(clip: clip)
-                        .fill(style: FillStyle(eoFill: true))
-                }
-                .opacity(shapeExpanded ? 1.0 : 0.0)
-                .animation(.spring(response: 0.32, dampingFraction: 0.86), value: contentHeight)
-                .allowsHitTesting(false)
-
-            // Keep desktop content from washing out the light inside the panel.
-            // The lower part transitions from black to the aurora's own colors.
-            if showsAurora && AuroraWaveformView.isAvailable {
-                pill.fill(Color.black)
-                    .frame(width: targetWidth, height: targetHeight, alignment: .top)
-                    .clipShape(clip)
-                    .opacity(shapeExpanded ? 1.0 : 0.0)
-                    .animation(.spring(response: 0.32, dampingFraction: 0.86), value: contentHeight)
-                    .allowsHitTesting(false)
-                    .transition(.identity)
-            }
-
-            // The aurora is behind the panel, centered on its bottom edge.
-            // Its lower half spills onto the desktop without a rectangular clip.
-            if (isExpanded || contentMounted) && showsAurora && AuroraWaveformView.isAvailable {
-                Color.clear
-                    .frame(width: canvas.width, height: canvas.height)
-                    .modifier(AnchoredAurora(
-                        bottom: targetHeight,
-                        pillWidth: targetWidth,
-                        textTop: top,
-                        textBottom: textBottom,
-                        expandedWidth: expandedWidth,
-                        hasText: hasTranscript,
-                        canvas: canvas,
-                        level: model.voiceLevel,
-                        isActive: displayPhase == .listening,
-                        spectrum: model.audioSpectrum
-                    ))
-                    .animation(.spring(response: 0.32, dampingFraction: 0.86), value: contentHeight)
-                    .opacity(contentVisible ? 1 : 0)
-                    .opacity(shapeExpanded ? 1 : 0)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-            }
-
-            ZStack {
-                pill.fill(Color.black)
-                    .mask {
-                        VStack(spacing: 0) {
-                            Rectangle().fill(Color.white)
-                            if showsAurora && AuroraWaveformView.isAvailable {
-                                LinearGradient(
-                                    stops: (0...8).map { step in
-                                        let t = Double(step) / 8
-                                        return Gradient.Stop(
-                                            color: Color.white.opacity(NotchOverlayLayout.panelOpacity(progress: t)),
-                                            location: t
-                                        )
-                                    },
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                                .frame(height: min(NotchOverlayLayout.contentPadding(notchHeight: model.metrics.notchHeight), targetHeight * 0.5))
-                            }
-                        }
-                    }
+            // Top-aligned: a centered stroke would sit (canvas - pill) / 2 lower and show
+            // as a faint outline below the widget.
+            ZStack(alignment: .top) {
+                // Smoked glass: behind-window blur of the aurora window and desktop,
+                // tinted black from the bottom of the notch down to the panel edge.
+                AnimatedNotchGlass(
+                    width: targetWidth,
+                    height: targetHeight,
+                    topEarRadius: shapeExpanded ? NotchOverlayLayout.expandedEarRadius : 10,
+                    bottomCornerRadius: shapeExpanded ? 24 : 12,
+                    notchHeight: model.metrics.notchHeight,
+                    opacity: 1
+                )
                 pill.stroke(
                     LinearGradient(
                         colors: [Color.white.opacity(0.08), Color.white.opacity(0.16)],
@@ -259,9 +196,17 @@ public struct NotchOverlayView: View {
                     lineWidth: shapeExpanded ? 0.75 : 0
                 )
                 .allowsHitTesting(false)
+                .frame(width: targetWidth, height: targetHeight, alignment: .top)
+
+                // Glass rim: 1 pt highlight just inside the edge, bright along the bottom
+                // and fading out toward the notch.
+                NotchRimHighlight(
+                    topEarRadius: shapeExpanded ? NotchOverlayLayout.expandedEarRadius : 10,
+                    bottomCornerRadius: shapeExpanded ? 24 : 12
+                )
+                .frame(width: targetWidth, height: targetHeight, alignment: .top)
             }
-            .frame(width: targetWidth, height: targetHeight, alignment: .top)
-            .clipShape(clip)
+            .frame(width: canvas.width, height: canvas.height, alignment: .top)
             .opacity(shapeExpanded ? 1.0 : 0.0)
             .animation(.spring(response: 0.32, dampingFraction: 0.86), value: contentHeight)
 
@@ -567,7 +512,7 @@ private struct TranscriptPreview: View {
 }
 
 /// Interpolates the shader's anchor with the same animation as the black pill.
-private struct AnchoredAurora: AnimatableModifier {
+struct AnchoredAurora: AnimatableModifier {
     var bottom: CGFloat
     var pillWidth: CGFloat
     let textTop: CGFloat
@@ -605,7 +550,7 @@ private struct AnchoredAurora: AnimatableModifier {
 }
 
 /// Clip that animates the same dimensions and corners as the black background.
-private struct AnimatedNotchClip: Shape {
+struct AnimatedNotchClip: Shape {
     var width: CGFloat
     var height: CGFloat
     var topEarRadius: CGFloat
@@ -631,7 +576,7 @@ private struct AnimatedNotchClip: Shape {
 }
 
 /// Everything outside the current notch shape, used to keep the panel shadow outer.
-private struct OuterNotchMask: Shape {
+struct OuterNotchMask: Shape {
     var clip: AnimatedNotchClip
 
     var animatableData: AnimatedNotchClip.AnimatableData {
@@ -644,5 +589,36 @@ private struct OuterNotchMask: Shape {
         path.addRect(rect.insetBy(dx: -120, dy: -120))
         path.addPath(clip.path(in: rect))
         return path
+    }
+}
+
+
+/// 1 pt inner rim that reads as a glass edge: white at about 0.6 alpha along the bottom
+/// edge and corners, fading to fully transparent toward the top of the widget.
+struct NotchRimHighlight: View {
+    var topEarRadius: CGFloat
+    var bottomCornerRadius: CGFloat
+
+    var body: some View {
+        GeometryReader { geo in
+            let inset: CGFloat = 1
+            let rect = CGRect(x: inset, y: inset, width: max(0, geo.size.width - inset * 2), height: max(0, geo.size.height - inset * 2))
+            NotchPillShape(topEarRadius: topEarRadius, bottomCornerRadius: bottomCornerRadius)
+                .path(in: rect)
+                .stroke(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .white.opacity(0), location: 0),
+                            .init(color: .white.opacity(0), location: 0.35),
+                            .init(color: .white.opacity(0.18), location: 0.7),
+                            .init(color: .white.opacity(NotchOverlayLayout.rimBottomAlpha), location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+        }
+        .allowsHitTesting(false)
     }
 }
