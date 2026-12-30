@@ -31,6 +31,12 @@ struct AuroraBackdropView: View {
         let visible = handsFree || model.commandCue != nil || displayPhase == .polishing
         guard visible else { return 0 }
         let hasTranscript = !model.finalizedTranscript.isEmpty || !model.volatileTranscript.isEmpty
+        if showsStartupPresentation {
+            if model.commandCue != nil && !model.commandRemovedText.isEmpty {
+                return 42
+            }
+            return 14
+        }
         if !hasTranscript, displayPhase == .listening || displayPhase == .finalizing || displayPhase == .polishing {
             return 14
         }
@@ -40,9 +46,14 @@ struct AuroraBackdropView: View {
         return 22
     }
 
+    /// The startup panel stays the same size while the delayed indicator waits or is held.
+    private var showsStartupPresentation: Bool {
+        displayPhase == .starting || (displayPhase == .listening && model.showsStartingIndicator)
+    }
+
     private var contentHeight: CGFloat {
         NotchOverlayLayout.pillHeight(
-            phase: displayPhase,
+            phase: showsStartupPresentation ? .starting : displayPhase,
             finalized: model.finalizedTranscript,
             volatile: model.volatileTranscript,
             metrics: model.metrics

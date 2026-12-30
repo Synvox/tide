@@ -121,6 +121,12 @@ public struct NotchOverlayView: View {
         let handsFree = model.isHandsFree && (displayPhase == .listening || displayPhase == .starting)
         let visible = handsFree || model.commandCue != nil || displayPhase == .polishing
         guard visible else { return 0 }
+        if showsStartupPresentation {
+            if model.commandCue != nil && !model.commandRemovedText.isEmpty {
+                return 42
+            }
+            return 14
+        }
         if !hasTranscript, displayPhase == .listening || displayPhase == .finalizing || displayPhase == .polishing {
             return 14
         }
@@ -131,9 +137,14 @@ public struct NotchOverlayView: View {
         return 22
     }
 
+    /// The startup panel stays the same size while the delayed indicator waits or is held.
+    private var showsStartupPresentation: Bool {
+        displayPhase == .starting || (displayPhase == .listening && model.showsStartingIndicator)
+    }
+
     private var contentHeight: CGFloat {
         NotchOverlayLayout.pillHeight(
-            phase: displayPhase,
+            phase: showsStartupPresentation ? .starting : displayPhase,
             finalized: model.finalizedTranscript,
             volatile: model.volatileTranscript,
             metrics: model.metrics
@@ -289,15 +300,16 @@ public struct NotchOverlayView: View {
         VStack(alignment: .leading, spacing: 10) {
             switch displayPhase {
             case .starting:
-                HStack(spacing: 10) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(.white)
-                    Text("Starting microphone…")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.white.opacity(0.75))
+                ZStack {
+                    if model.showsStartingIndicator {
+                        startingIndicator
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .center)
+                .frame(maxWidth: .infinity)
+                .frame(height: NotchOverlayLayout.transcriptLineHeight + 2)
+
+            case .listening where model.showsStartingIndicator:
+                startingIndicator
 
             case .listening, .finalizing, .polishing:
                 if hasTranscript {
@@ -366,6 +378,19 @@ public struct NotchOverlayView: View {
                 EmptyView()
             }
         }
+    }
+
+    private var startingIndicator: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+                .controlSize(.small)
+                .tint(.white)
+            Text("Starting microphone…")
+                .font(.system(size: 12.5))
+                .foregroundStyle(.white.opacity(0.75))
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+        .frame(height: NotchOverlayLayout.transcriptLineHeight + 2)
     }
 
     private var transcriptLine: some View {

@@ -320,7 +320,7 @@ public final class AppCoordinator: ObservableObject {
         panelController.model.volatileTranscript = ""
         panelController.model.resetWaveform()
         refreshOverlayDeliveryMode()
-        panelController.model.phase = .starting
+        panelController.model.beginStartingSession()
         panelController.model.startLevelDisplay()
 
         activeSessionTask = Task { @MainActor [weak self] in

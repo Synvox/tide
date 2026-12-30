@@ -36,8 +36,24 @@ public final class NotchOverlayModel: NSObject, ObservableObject {
             if phase.isExpanded {
                 displayedPhase = phase
             }
+            switch phase {
+            case .starting:
+                if oldValue != .starting {
+                    spinDelay.begin()
+                }
+            case .listening:
+                if oldValue == .starting {
+                    spinDelay.finish()
+                }
+            default:
+                // Closing, ending, errors and permission messages clear the indicator at once.
+                spinDelay.cancel()
+            }
         }
     }
+    /// Whether the delayed microphone indicator is shown, including its minimum display time.
+    @Published public private(set) var showsStartingIndicator: Bool = false
+    private let spinDelay: SpinDelay
     /// The last expanded state remains visible while the content fades out.
     public private(set) var displayedPhase: OverlayPhase = .starting
     @Published public var autoPasteActive: Bool = false
@@ -81,7 +97,24 @@ public final class NotchOverlayModel: NSObject, ObservableObject {
         return "\(hotkeyBadge) to \(action) · Esc cancels"
     }
 
-    public override init() { super.init() }
+    public override convenience init() { self.init(spinDelay: SpinDelay()) }
+
+    init(spinDelay: SpinDelay) {
+        self.spinDelay = spinDelay
+        super.init()
+        spinDelay.onChange = { [weak self] visible in
+            self?.showsStartingIndicator = visible
+        }
+    }
+
+    /// Starts presentation for a new dictation session with a fresh delay.
+    func beginStartingSession() {
+        if phase == .starting {
+            spinDelay.begin()
+        } else {
+            phase = .starting
+        }
+    }
 
     /// Starts the ~60 Hz display-rate update loop that turns buffered audio levels into bars.
     public func startLevelDisplay(demoLevelProvider: ((TimeInterval) -> CGFloat)? = nil) {

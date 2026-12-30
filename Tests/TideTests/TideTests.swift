@@ -603,7 +603,7 @@ final class TideTests: XCTestCase {
         XCTAssertEqual(NotchOverlayLayout.pillTopPadding(notchHeight: 0), 0)
 
         let fixed: [(OverlayPhase, CGFloat)] = [
-            (.hidden, 32), (.starting, 92), (.downloadingModel, 92),
+            (.hidden, 32), (.starting, 64 + NotchOverlayLayout.transcriptLineHeight + 2), (.downloadingModel, 92),
             (.inserted("Hello"), 90), (.copied("Hello"), 108),
             (.permissionRequired(["Microphone"]), 112), (.error("Failed"), 112)
         ]

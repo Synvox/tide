@@ -125,7 +125,10 @@ public enum NotchOverlayLayout {
         switch phase {
         case .hidden:
             return notchHeight
-        case .starting, .downloadingModel:
+        case .starting:
+            // Reserve the same single line as an empty listening panel, whether or not the indicator is visible.
+            return fixedChrome + transcriptLineHeight + 2
+        case .downloadingModel:
             return fixedChrome + 28
         case .listening, .finalizing, .polishing:
             if finalized.isEmpty && volatile.isEmpty {
