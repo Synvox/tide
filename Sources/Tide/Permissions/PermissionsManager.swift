@@ -90,7 +90,7 @@ public struct PermissionSnapshot: Equatable, Sendable {
         autoPasteEnabled: Bool
     ) -> [RequiredPermission] {
         var required: [RequiredPermission] = [.microphone, .speechRecognition]
-        if hotkey.requiresKeyboardMonitoring {
+        if hotkey.requiresKeyboardMonitoring(monitorUnavailable: false) {
             required.append(.keyboardMonitoring)
         }
         if autoPasteEnabled {

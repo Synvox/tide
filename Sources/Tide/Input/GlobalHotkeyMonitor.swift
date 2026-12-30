@@ -2,6 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
+import OSLog
 
 @MainActor
 public final class GlobalHotkeyMonitor {
@@ -12,6 +13,11 @@ public final class GlobalHotkeyMonitor {
     private var localFlagsMonitor: Any?
     private var doubleTapTimeoutWorkItem: DispatchWorkItem?
     private var permissionRetryTimer: Timer?
+    private var systemObservers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var recovery: HotkeyRecoveryController?
+    private var isRunning = false
+    private var generation = 0
+    private static let logger = Logger(subsystem: "com.ryanallred.tide", category: "hotkey")
 
     private var carbonHandler: EventHandlerRef?
     private var carbonHotkey: EventHotKeyRef?
@@ -28,8 +34,31 @@ public final class GlobalHotkeyMonitor {
     /// Which mechanism is currently listening, for diagnostics.
     public private(set) var activeMechanism: String = "none"
 
-    public init(hotkey: HotkeyOption) {
+    public private(set) var isUnavailable = false
+    public var onAvailabilityChanged: ((Bool) -> Void)?
+
+    public init(hotkey: HotkeyOption = .defaultHotkey) {
         self.stateMachine = PushToTalkStateMachine(hotkey: hotkey)
+        recovery = HotkeyRecoveryController(
+            state: { [weak self] in self?.tapState ?? .missing },
+            enable: { [weak self] in
+                guard let tap = self?.eventTap, CFMachPortIsValid(tap) else { return }
+                CGEvent.tapEnable(tap: tap, enable: true)
+            },
+            recreate: { [weak self] in
+                guard let self else { return }
+                Self.logger.notice("Recreating hotkey listener")
+                self.removeModifierMonitor()
+                self.installModifierMonitor()
+            },
+            access: { HotkeyInputAccess.current() }
+        )
+    }
+
+    private var tapState: HotkeyTapState {
+        guard let eventTap else { return .missing }
+        guard CFMachPortIsValid(eventTap) else { return .invalid }
+        return CGEvent.tapIsEnabled(tap: eventTap) ? .enabled : .disabled
     }
 
     public func updateHotkey(_ hotkey: HotkeyOption) {
@@ -51,24 +80,44 @@ public final class GlobalHotkeyMonitor {
 
     public func start() {
         stop()
+        isRunning = true
         installCarbonHandlerIfNeeded()
 
         if stateMachine.hotkey.usesRegisteredHotkey {
             registerCarbonDictationHotkey()
         } else {
             installModifierMonitor()
+            recovery?.reset()
+            startHealthMonitoring()
         }
+        publishHealth()
+        Self.logger.notice("Hotkey started: \(self.stateMachine.hotkey.rawValue, privacy: .public), mechanism: \(self.activeMechanism, privacy: .public), unavailable: \(self.isUnavailable, privacy: .public)")
     }
 
     public func stop() {
+        isRunning = false
+        generation += 1
         cancelDoubleTapTimer()
         permissionRetryTimer?.invalidate()
         permissionRetryTimer = nil
+        for (center, observer) in systemObservers {
+            center.removeObserver(observer)
+        }
+        systemObservers.removeAll()
         removeModifierMonitor()
         unregisterCarbonDictationHotkey()
         unregisterEscapeHotkey()
         stateMachine.reset()
         activeMechanism = "none"
+        setUnavailable(false)
+    }
+
+    deinit {
+        permissionRetryTimer?.invalidate()
+        doubleTapTimeoutWorkItem?.cancel()
+        for (center, observer) in systemObservers {
+            center.removeObserver(observer)
+        }
     }
 
     // MARK: - Modifier-only hotkeys (listen-only CGEventTap on flagsChanged)
@@ -127,28 +176,145 @@ public final class GlobalHotkeyMonitor {
                 return event
             }
             activeMechanism = "nsEventMonitor"
-            scheduleTapRetry()
-        }
-    }
-
-    /// If we fell back to NSEvent monitors, periodically try to upgrade to the event tap
-    /// (e.g. after the user grants Input Monitoring).
-    private func scheduleTapRetry() {
-        permissionRetryTimer?.invalidate()
-        permissionRetryTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.activeMechanism == "nsEventMonitor" else { return }
-                if CGPreflightListenEventAccess() {
-                    self.start()
-                }
-            }
         }
     }
 
     private func reenableTap() {
-        if let eventTap {
+        Self.logger.notice("Hotkey event tap was disabled by macOS")
+        if let eventTap, CFMachPortIsValid(eventTap) {
             CGEvent.tapEnable(tap: eventTap, enable: true)
         }
+        // Recreate outside the tap callback if re-enabling did not work.
+        let currentGeneration = generation
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isRunning, self.generation == currentGeneration else { return }
+            if self.tapState == .enabled {
+                self.recoverInterruptedDictation(available: true)
+                self.publishHealth()
+            } else {
+                self.checkHealth(.disabledBySystem)
+            }
+        }
+    }
+
+    private func observe(
+        _ center: NotificationCenter,
+        _ name: Notification.Name,
+        _ action: @escaping @MainActor (GlobalHotkeyMonitor) -> Void
+    ) {
+        let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isRunning else { return }
+                action(self)
+            }
+        }
+        systemObservers.append((center, observer))
+    }
+
+    private func startHealthMonitoring() {
+        let timer = Timer(timeInterval: 3.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                _ = self?.checkHealth(.periodic)
+            }
+        }
+        timer.tolerance = 0.5
+        RunLoop.main.add(timer, forMode: .common)
+        permissionRetryTimer = timer
+
+        let workspace = NSWorkspace.shared.notificationCenter
+        observe(workspace, NSWorkspace.willSleepNotification) { $0.suspend("sleep") }
+        observe(workspace, NSWorkspace.didWakeNotification) { $0.resume("sleep") }
+        observe(workspace, NSWorkspace.sessionDidResignActiveNotification) { $0.suspend("session") }
+        observe(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { $0.resume("session") }
+        observe(workspace, NSWorkspace.screensDidWakeNotification) { monitor in
+            monitor.checkHealth(.systemResume)
+        }
+
+        let distributed = DistributedNotificationCenter.default()
+        observe(distributed, Notification.Name("com.apple.screenIsLocked")) { $0.suspend("lock") }
+        observe(distributed, Notification.Name("com.apple.screenIsUnlocked")) { $0.resume("lock") }
+
+        observe(NotificationCenter.default, NSApplication.didBecomeActiveNotification) {
+            $0.checkHealth(.periodic)
+        }
+    }
+
+    private func suspend(_ reason: String) {
+        // The release may never arrive if the Mac sleeps or locks during dictation.
+        if stateMachine.isActive {
+            resetState()
+            onCancelRecording?()
+        }
+    }
+
+    private func resume(_ reason: String) {
+        checkHealth(.systemResume)
+    }
+
+    @discardableResult
+    func checkHealth(_ trigger: HotkeyRecoveryTrigger = .periodic) -> Bool {
+        guard isRunning else { return !isUnavailable }
+        if stateMachine.hotkey.usesRegisteredHotkey {
+            if activeMechanism != "carbonHotkey" {
+                registerCarbonDictationHotkey()
+            }
+            publishHealth()
+            return !isUnavailable
+        }
+
+        let previous = tapState
+        let touched = recovery?.check(trigger) ?? false
+        let available = tapState == .enabled
+        if touched {
+            recoverInterruptedDictation(available: available)
+        }
+        if previous != tapState {
+            Self.logger.notice("Hotkey event tap state changed; enabled: \(available, privacy: .public)")
+        }
+        publishHealth()
+        return !isUnavailable
+    }
+
+    private func recoverInterruptedDictation(available: Bool) {
+        if !available {
+            // Do not leave the microphone open when Tide can no longer see the stop key.
+            if stateMachine.isActive {
+                resetState()
+                onCancelRecording?()
+            }
+            return
+        }
+        let keyReleased = !CGEventSource.flagsState(.combinedSessionState)
+            .contains(stateMachine.hotkey.requiredFlag)
+        switch stateMachine.state {
+        case .holding:
+            if keyReleased {
+                resetState()
+                onCancelRecording?()
+            }
+        case .finishingHandsFree:
+            if keyReleased {
+                resetState()
+            }
+        case .idle, .awaitingSecondTap, .handsFreeLocked:
+            break
+        }
+    }
+
+    private func publishHealth() {
+        guard isRunning else { return }
+        if stateMachine.hotkey.usesRegisteredHotkey {
+            setUnavailable(activeMechanism != "carbonHotkey")
+        } else {
+            setUnavailable(tapState != .enabled)
+        }
+    }
+
+    private func setUnavailable(_ unavailable: Bool) {
+        guard isUnavailable != unavailable else { return }
+        isUnavailable = unavailable
+        Self.logger.notice("Hotkey listener unavailable: \(unavailable, privacy: .public), input monitoring: \(CGPreflightListenEventAccess(), privacy: .public)")
+        onAvailabilityChanged?(unavailable)
     }
 
     private func removeModifierMonitor() {
@@ -262,6 +428,9 @@ public final class GlobalHotkeyMonitor {
 
     private func processFlagsChanged(keyCode: UInt16, flags: CGEventFlags, now: TimeInterval) {
         let action = stateMachine.handleFlagsChanged(keyCode: keyCode, flags: flags, now: now)
+        if action != .ignore {
+            Self.logger.notice("Hotkey received: \(String(describing: action), privacy: .public)")
+        }
         handle(action)
     }
 

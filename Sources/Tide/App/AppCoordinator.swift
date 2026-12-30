@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SwiftUI
+import OSLog
 
 public enum DictationSessionState: Equatable, Sendable {
     case idle
@@ -11,7 +12,6 @@ public enum DictationSessionState: Equatable, Sendable {
 
 @MainActor
 public final class AppCoordinator: ObservableObject {
-    private static let hotkeyDefaultsKey = "Tide.selectedHotkey"
     public static let autoPasteDefaultsKey = "Tide.autoPasteEnabled"
     public static let smartCorrectionsDefaultsKey = "Tide.smartCorrectionsEnabled"
     private let defaults: UserDefaults
@@ -31,10 +31,12 @@ public final class AppCoordinator: ObservableObject {
 
     @Published public var selectedHotkey: HotkeyOption {
         didSet {
-            UserDefaults.standard.set(selectedHotkey.rawValue, forKey: Self.hotkeyDefaultsKey)
+            HotkeyPreferences.save(selectedHotkey)
             hotkeyMonitor.updateHotkey(selectedHotkey)
             panelController.model.hotkeyBadge = selectedHotkey.shortBadge
+            synchronizeHotkeyHealth()
             permissionsSetupModel.updateConfiguration(hotkey: selectedHotkey, autoPasteEnabled: autoPasteEnabled)
+            presentSetupIfHotkeyUnavailable()
         }
     }
 
@@ -75,6 +77,8 @@ public final class AppCoordinator: ObservableObject {
     private var demoSequenceTask: Task<Void, Never>?
     private var demoTick: Double = 0
     private var terminateObserver: NSObjectProtocol?
+    @Published public private(set) var hotkeyMonitorUnavailable = false
+    private var automaticallyPresentsSetup = false
 
     public var engineDisplayName: String {
         speechEngine.displayName
@@ -91,8 +95,7 @@ public final class AppCoordinator: ObservableObject {
         transcriptCorrector: (any TranscriptCorrecting)? = nil,
         smartCorrectionTimeout: TimeInterval = 1.5
     ) {
-        let savedHotkey = UserDefaults.standard.string(forKey: Self.hotkeyDefaultsKey)
-            .flatMap(HotkeyOption.init(rawValue:)) ?? .rightOption
+        let savedHotkey = HotkeyPreferences.load()
         self.defaults = defaults
         self.selectedHotkey = savedHotkey
         self.autoPasteEnabled = defaults.bool(forKey: Self.autoPasteDefaultsKey)
@@ -145,8 +148,30 @@ public final class AppCoordinator: ObservableObject {
         hotkeyMonitor.onCancelRecording = { [weak self] in
             self?.cancelDictation()
         }
+        setupModel.checkHotkeyMonitor = { [weak self] in
+            guard let self else { return false }
+            let healthy = self.hotkeyMonitor.checkHealth()
+            self.synchronizeHotkeyHealth()
+            return !healthy
+        }
+        hotkeyMonitor.onAvailabilityChanged = { [weak self] _ in
+            guard let self else { return }
+            // Synchronize after start/stop finishes switching hotkeys.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.synchronizeHotkeyHealth()
+                self.presentSetupIfHotkeyUnavailable()
+            }
+        }
+        automaticallyPresentsSetup = (autoPresentPermissionsOnLaunch ?? !isRunningTests)
+            && !ProcessInfo.processInfo.arguments.contains("--demo-overlay")
         if startHotkeyMonitor {
             hotkeyMonitor.start()
+            synchronizeHotkeyHealth()
+            let permission = resolvedPermissions.snapshot
+            Logger(subsystem: "com.ryanallred.tide", category: "permissions").notice(
+                "Permissions: microphone \(String(describing: permission.microphoneStatus), privacy: .public), speech \(String(describing: permission.speechStatus), privacy: .public), input monitoring \(String(describing: permission.inputMonitoringStatus), privacy: .public), accessibility \(permission.accessibilityGranted, privacy: .public)"
+            )
         }
 
         terminateObserver = NotificationCenter.default.addObserver(
@@ -171,11 +196,44 @@ public final class AppCoordinator: ObservableObject {
 
     @discardableResult
     public func evaluateLaunchPermissionsSetup() -> Bool {
-        permissionsSetupModel.evaluateLaunchPresentation()
+        let presented = permissionsSetupModel.evaluateLaunchPresentation()
+        if permissionsSetupModel.hotkeyMonitorUnavailable {
+            presentedHotkeyFailure = true
+        }
+        return presented
     }
 
     public func openPermissionsSetup() {
         permissionsSetupModel.present()
+    }
+
+    private var presentedHotkeyFailure = false
+
+    private func synchronizeHotkeyHealth() {
+        let unavailable = hotkeyMonitor.isUnavailable
+        if hotkeyMonitorUnavailable != unavailable {
+            hotkeyMonitorUnavailable = unavailable
+        }
+        permissionsSetupModel.setHotkeyMonitorUnavailable(unavailable)
+        if !unavailable {
+            presentedHotkeyFailure = false
+        }
+    }
+
+    private func presentSetupIfHotkeyUnavailable() {
+        guard automaticallyPresentsSetup,
+              permissionsSetupModel.hasEvaluatedLaunchPresentation,
+              hotkeyMonitorUnavailable,
+              !presentedHotkeyFailure else { return }
+        presentedHotkeyFailure = true
+        if !permissionsSetupModel.isVisible {
+            permissionsSetupModel.present()
+        }
+    }
+
+    public func refreshPermissionStatus() {
+        permissionsSetupModel.refreshStatus()
+        permissions.refresh()
     }
 
     public func toggleDemoPreview() {

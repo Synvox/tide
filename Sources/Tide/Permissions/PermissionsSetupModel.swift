@@ -8,6 +8,8 @@ public final class PermissionsSetupModel: ObservableObject {
     @Published public var hotkeyName: String
     @Published public private(set) var hotkey: HotkeyOption
     @Published public private(set) var autoPasteEnabled: Bool
+    @Published public private(set) var hotkeyMonitorUnavailable = false
+    public var checkHotkeyMonitor: (() -> Bool)?
 
     public private(set) var hasEvaluatedLaunchPresentation: Bool = false
 
@@ -21,7 +23,7 @@ public final class PermissionsSetupModel: ObservableObject {
 
     public init(
         permissionProvider: any PermissionProviding,
-        hotkey: HotkeyOption = .rightOption,
+        hotkey: HotkeyOption = .defaultHotkey,
         autoPasteEnabled: Bool = false,
         autoCloseDelaySeconds: TimeInterval = 2.0
     ) {
@@ -35,15 +37,40 @@ public final class PermissionsSetupModel: ObservableObject {
 
     /// Permissions required for the current hotkey and paste mode.
     public var requiredPermissions: [RequiredPermission] {
-        PermissionSnapshot.requiredPermissions(hotkey: hotkey, autoPasteEnabled: autoPasteEnabled)
+        var required = PermissionSnapshot.requiredPermissions(hotkey: hotkey, autoPasteEnabled: autoPasteEnabled)
+        if hotkey.requiresKeyboardMonitoring(monitorUnavailable: hotkeyMonitorUnavailable),
+           !required.contains(.keyboardMonitoring) {
+            required.insert(.keyboardMonitoring, at: 2)
+        }
+        return required
     }
 
     public var missingRequiredPermissions: [RequiredPermission] {
-        snapshot.missingRequired(hotkey: hotkey, autoPasteEnabled: autoPasteEnabled)
+        requiredPermissions.filter { !snapshot.isGranted($0) }
     }
 
     public var allRequiredGranted: Bool {
-        snapshot.allRequiredGranted(hotkey: hotkey, autoPasteEnabled: autoPasteEnabled)
+        missingRequiredPermissions.isEmpty && !hotkeyMonitorUnavailable
+    }
+
+    public var hotkeyWarning: String? {
+        guard hotkeyMonitorUnavailable else { return nil }
+        if hotkey.usesRegisteredHotkey {
+            return "Tide couldn't register \(hotkeyName). Choose another hotkey from the Tide menu bar menu."
+        }
+        if snapshot.inputMonitoringGranted {
+            return "Tide can't detect \(hotkeyName) yet. Input Monitoring is allowed, but the hotkey listener isn't active. Quit and reopen Tide, or choose Option + Space from the Tide menu."
+        }
+        return "Tide can't detect \(hotkeyName). Turn on Tide in System Settings → Privacy & Security → Input Monitoring. You can also choose Option + Space from the Tide menu, which doesn't need this permission."
+    }
+
+    public func setHotkeyMonitorUnavailable(_ unavailable: Bool) {
+        if hotkeyMonitorUnavailable != unavailable {
+            hotkeyMonitorUnavailable = unavailable
+        }
+        if isVisible {
+            updateCompletionState()
+        }
     }
 
     public func updateConfiguration(hotkey: HotkeyOption, autoPasteEnabled: Bool) {
@@ -62,6 +89,9 @@ public final class PermissionsSetupModel: ObservableObject {
 
         permissionProvider.refresh()
         snapshot = permissionProvider.snapshot
+        if let checkHotkeyMonitor {
+            hotkeyMonitorUnavailable = checkHotkeyMonitor()
+        }
 
         guard !allRequiredGranted else { return false }
         present()
@@ -73,6 +103,9 @@ public final class PermissionsSetupModel: ObservableObject {
         autoCloseTask?.cancel()
         autoCloseTask = nil
 
+        if let checkHotkeyMonitor {
+            hotkeyMonitorUnavailable = checkHotkeyMonitor()
+        }
         permissionProvider.refresh()
         snapshot = permissionProvider.snapshot
         openedWithMissingPermissions = !allRequiredGranted
@@ -83,10 +116,19 @@ public final class PermissionsSetupModel: ObservableObject {
 
     /// Refreshes permission statuses using authorization-status APIs only (never touches the microphone).
     public func refreshStatus() {
+        if let checkHotkeyMonitor {
+            let unavailable = checkHotkeyMonitor()
+            if hotkeyMonitorUnavailable != unavailable {
+                hotkeyMonitorUnavailable = unavailable
+            }
+        }
         permissionProvider.refresh()
         let updated = permissionProvider.snapshot
         snapshot = updated
+        updateCompletionState()
+    }
 
+    private func updateCompletionState() {
         guard isVisible else { return }
 
         if allRequiredGranted {

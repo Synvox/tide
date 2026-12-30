@@ -10,6 +10,16 @@ public enum HotkeyOption: String, CaseIterable, Identifiable, Codable, Sendable 
     case fnGlobe
     case optionSpace
 
+    public static let defaultHotkey: HotkeyOption = .leftOption
+
+    public static var menuOptions: [HotkeyOption] {
+        [defaultHotkey] + allCases.filter { $0 != defaultHotkey }
+    }
+
+    public var menuTitle: String {
+        self == Self.defaultHotkey ? displayName + " — Default" : displayName
+    }
+
     public var id: String { rawValue }
 
     public var displayName: String {
@@ -94,11 +104,12 @@ public enum HotkeyOption: String, CaseIterable, Identifiable, Codable, Sendable 
     }
 
     /// Whether this hotkey needs Input Monitoring ("Keyboard Monitoring").
-    /// Modifier-only detection uses a listen-only event tap on flagsChanged. On macOS 27.3
-    /// flagsChanged events are delivered to listen-only taps without Input Monitoring, and
-    /// registered Carbon hotkeys never need it, so no current hotkey requires it.
-    public var requiresKeyboardMonitoring: Bool {
-        false
+    /// Some systems deliver flagsChanged events to a listen-only tap without an explicit
+    /// Input Monitoring grant. On others macOS creates the tap but leaves it disabled.
+    /// Ask for Input Monitoring only when the modifier listener cannot work.
+    /// Registered Carbon hotkeys never need it.
+    public func requiresKeyboardMonitoring(monitorUnavailable: Bool) -> Bool {
+        monitorUnavailable && !usesRegisteredHotkey
     }
 }
 
@@ -155,7 +166,7 @@ public struct PushToTalkStateMachine: Sendable {
     }
 
     public init(
-        hotkey: HotkeyOption = .rightOption,
+        hotkey: HotkeyOption = .defaultHotkey,
         shortTapThreshold: TimeInterval = PushToTalkStateMachine.defaultShortTapThreshold,
         doubleTapWindow: TimeInterval = PushToTalkStateMachine.defaultDoubleTapWindow
     ) {

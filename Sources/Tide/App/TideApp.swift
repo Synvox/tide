@@ -33,16 +33,22 @@ struct MenuBarContentView: View {
         Divider()
 
         Menu("Hotkey: \(coordinator.selectedHotkey.shortBadge)") {
-            ForEach(HotkeyOption.allCases) { option in
+            ForEach(HotkeyOption.menuOptions) { option in
                 Button {
                     coordinator.selectedHotkey = option
                 } label: {
                     if option == coordinator.selectedHotkey {
-                        Label(option.displayName, systemImage: "checkmark")
+                        Label(option.menuTitle, systemImage: "checkmark")
                     } else {
-                        Text(option.displayName)
+                        Text(option.menuTitle)
                     }
                 }
+            }
+        }
+
+        if coordinator.hotkeyMonitorUnavailable {
+            Button("Hotkey Unavailable — Set Up Tide…") {
+                coordinator.openPermissionsSetup()
             }
         }
 
@@ -71,7 +77,7 @@ struct MenuBarContentView: View {
             Button(permissionRow("Speech Recognition", granted: coordinator.permissions.snapshot.speechGranted)) {
                 coordinator.permissions.openSystemSettings(.speechRecognition)
             }
-            if coordinator.selectedHotkey.requiresKeyboardMonitoring {
+            if coordinator.selectedHotkey.requiresKeyboardMonitoring(monitorUnavailable: coordinator.hotkeyMonitorUnavailable) {
                 Button(permissionRow("Keyboard Monitoring", granted: coordinator.permissions.snapshot.inputMonitoringGranted)) {
                     coordinator.permissions.openSystemSettings(.inputMonitoring)
                 }
@@ -83,7 +89,7 @@ struct MenuBarContentView: View {
             }
             Divider()
             Button("Refresh Permission Status") {
-                coordinator.permissions.refresh()
+                coordinator.refreshPermissionStatus()
             }
         }
 
@@ -103,7 +109,7 @@ struct MenuBarContentView: View {
     }
 
     private var permissionsMenuTitle: String {
-        coordinator.permissions.snapshot.allRequiredGranted(
+        !coordinator.hotkeyMonitorUnavailable && coordinator.permissions.snapshot.allRequiredGranted(
             hotkey: coordinator.selectedHotkey,
             autoPasteEnabled: coordinator.autoPasteEnabled
         )

@@ -19,6 +19,14 @@ public struct PermissionsSetupView: View {
                     .padding(.horizontal, 24)
                     .padding(.bottom, 22)
             } else {
+                if let warning = model.hotkeyWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 14)
+                }
                 permissionList
                     .padding(.horizontal, 24)
                     .padding(.bottom, 20)
@@ -26,7 +34,12 @@ public struct PermissionsSetupView: View {
 
             Divider()
 
-            footer
+            VStack(alignment: .leading, spacing: 6) {
+                footer
+                Text("Default hotkey: Left Option. Change the hotkey anytime from the Tide menu bar menu.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 14)
         }
@@ -57,7 +70,9 @@ public struct PermissionsSetupView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Set up Tide")
                     .font(.title2.weight(.semibold))
-                Text(model.autoPasteEnabled ? "Tide needs these to hear you, turn speech into text, and paste it for you." : "Tide needs these to hear you and turn your speech into text. Nothing else is required.")
+                Text(model.hotkeyMonitorUnavailable
+                    ? "Tide needs these to detect your hotkey and turn your speech into text."
+                    : (model.autoPasteEnabled ? "Tide needs these to hear you, turn speech into text, and paste it for you." : "Tide needs these to hear you and turn your speech into text. Nothing else is required."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -118,7 +133,7 @@ public struct PermissionsSetupView: View {
                 subtitle: "Lets Tide notice when you hold \(model.hotkeyName) while you are using another app.",
                 hint: model.snapshot.inputMonitoringGranted
                     ? nil
-                    : "Turn on Tide under Input Monitoring. macOS may ask you to quit and reopen Tide.",
+                    : "Turn on Tide under Input Monitoring. Tide will reconnect automatically; if macOS asks, quit and reopen Tide.",
                 isGranted: model.snapshot.inputMonitoringGranted,
                 buttonTitle: "Open Settings",
                 isProminent: false,

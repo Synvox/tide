@@ -10,11 +10,11 @@ Speech-to-text runs on your Mac. On macOS 26 and later Tide uses Apple's SpeechA
 
 ## Using Tide
 
-- **Hold to dictate.** Hold **Right Option**, speak, and release. Tide copies the text and the notch shows “Copied — press ⌘V to paste” before it closes.
+- **Hold to dictate.** Hold **Left Option**, speak, and release. Tide copies the text and the notch shows “Copied — press ⌘V to paste” before it closes.
 - **Hands-free.** Double-press the key quickly to lock recording on. Press it again to copy and close.
 - **Cancel.** Press **Esc** during hands-free recording to stop without pasting. A single quick tap does nothing.
 
-The default key is Right Option. You can pick Left Option, either Option key, Right Command, Fn/Globe, or **Option + Space** from the menu bar menu.
+The default key is Left Option. You can pick Right Option, either Option key, Right Command, Fn/Globe, or **Option + Space** from the menu bar menu. Tide remembers the hotkey you choose.
 
 ## Voice commands
 
@@ -91,5 +91,5 @@ When you launch Tide with a required permission missing, a setup window opens au
 
 - **Microphone**, to hear you while you dictate. The microphone is only open while you are dictating.
 - **Speech Recognition**, for on-device transcription.
-- **Keyboard Monitoring** (Input Monitoring), only if the selected hotkey needs it. Right Option and the other modifier keys are detected with a listen-only event tap that watches modifier changes, and Option + Space is a registered system hotkey. Neither needs Accessibility, and on macOS 27.3 neither needs Input Monitoring, so this row is not shown for any current hotkey.
+- **Keyboard Monitoring** (Input Monitoring), only if macOS prevents Tide from detecting the selected modifier hotkey. Left Option and the other modifier keys are detected with a listen-only event tap that watches modifier changes. If macOS disables that listener because Input Monitoring is missing, the setup window explains which permission to enable. Tide automatically restores the listener when permission is granted and after timeouts, sleep, or locking. **Option + Space** is a registered system hotkey and needs no keyboard permission. Neither requires Accessibility.
 - **Accessibility**, only if **Auto-paste** is turned on. macOS describes this permission as letting an app control your Mac, which is why Copy mode is the default.

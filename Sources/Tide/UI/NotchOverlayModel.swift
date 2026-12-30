@@ -69,7 +69,7 @@ public final class NotchOverlayModel: NSObject, ObservableObject {
     @Published public var commandCue: String?
     /// Text removed by the latest command, shown struck through while the chip is visible.
     @Published public var commandRemovedText: String = ""
-    @Published public var hotkeyBadge: String = HotkeyOption.rightOption.shortBadge
+    @Published public var hotkeyBadge: String = HotkeyOption.defaultHotkey.shortBadge
     @Published public var metrics: NotchMetrics = NotchMetrics(
         screenFrame: CGRect(x: 0, y: 0, width: 1728, height: 1117),
         notchWidth: NotchGeometry.defaultVirtualNotchWidth,
