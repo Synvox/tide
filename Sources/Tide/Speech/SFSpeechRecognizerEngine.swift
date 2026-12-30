@@ -52,13 +52,11 @@ public final class SFSpeechRecognizerEngine: SpeechEngine, @unchecked Sendable {
             request.requiresOnDeviceRecognition = true
             request.addsPunctuation = true
 
+            try AudioInputValidator.requireDefaultInput()
             let engine = AVAudioEngine()
             self.audioEngine = engine
             let inputNode = engine.inputNode
-            let format = inputNode.outputFormat(forBus: 0)
-            guard format.channelCount > 0, format.sampleRate > 0 else {
-                throw SpeechEngineError.microphoneUnavailable
-            }
+            let format = try AudioInputValidator.format(for: inputNode)
 
             self.recognitionRequest = request
 
@@ -95,6 +93,7 @@ public final class SFSpeechRecognizerEngine: SpeechEngine, @unchecked Sendable {
 
             let spectrumRelay = self.spectrumRelay
             let spectrumAnalyzer = AudioSpectrumAnalyzer()
+            try AudioInputValidator.revalidate(inputNode, expected: format)
             inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
                 let level = AudioLevelSmoother.normalizedLevel(from: buffer)
                 spectrumRelay?.send(spectrumAnalyzer.analyze(buffer))

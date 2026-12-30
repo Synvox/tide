@@ -70,13 +70,11 @@ public actor SpeechAnalyzerEngine: SpeechEngine {
             }
 
             // Create audio engine only when ready to capture; store immediately so cancel() can always tear it down.
+            try AudioInputValidator.requireDefaultInput()
             let engine = AVAudioEngine()
             self.audioEngine = engine
             let inputNode = engine.inputNode
-            let hardwareFormat = inputNode.outputFormat(forBus: 0)
-            guard hardwareFormat.channelCount > 0, hardwareFormat.sampleRate > 0 else {
-                throw SpeechEngineError.microphoneUnavailable
-            }
+            let hardwareFormat = try AudioInputValidator.format(for: inputNode)
 
             let targetFormat = await SpeechAnalyzer.bestAvailableAudioFormat(
                 compatibleWith: [transcriber],
@@ -103,6 +101,8 @@ public actor SpeechAnalyzerEngine: SpeechEngine {
 
             let spectrumRelay = self.spectrumRelay
             let spectrumAnalyzer = AudioSpectrumAnalyzer()
+            // The device may have disconnected while the speech format was being selected.
+            try AudioInputValidator.revalidate(inputNode, expected: hardwareFormat)
             inputNode.installTap(onBus: 0, bufferSize: 1024, format: hardwareFormat) { buffer, _ in
                 let level = AudioLevelSmoother.normalizedLevel(from: buffer)
                 spectrumRelay?.send(spectrumAnalyzer.analyze(buffer))

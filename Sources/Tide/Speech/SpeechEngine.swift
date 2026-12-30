@@ -47,7 +47,7 @@ public enum SpeechEngineError: LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .microphoneUnavailable:
-            return "No audio input device available."
+            return "No microphone available. Connect one or select an input in System Settings → Sound → Input."
         case .localeUnsupported(let id):
             return "On-device speech model is not available for locale \(id)."
         case .onDeviceUnavailable:
