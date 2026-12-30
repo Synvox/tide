@@ -17,6 +17,7 @@ public final class GlobalHotkeyMonitor {
     private var recovery: HotkeyRecoveryController?
     private var isRunning = false
     private var generation = 0
+    private var verificationPending = false
     private static let logger = Logger(subsystem: "com.ryanallred.tide", category: "hotkey")
 
     private var carbonHandler: EventHandlerRef?
@@ -181,19 +182,11 @@ public final class GlobalHotkeyMonitor {
 
     private func reenableTap() {
         Self.logger.notice("Hotkey event tap was disabled by macOS")
-        if let eventTap, CFMachPortIsValid(eventTap) {
-            CGEvent.tapEnable(tap: eventTap, enable: true)
-        }
-        // Recreate outside the tap callback if re-enabling did not work.
+        // Recover outside the tap callback.
         let currentGeneration = generation
         DispatchQueue.main.async { [weak self] in
             guard let self, self.isRunning, self.generation == currentGeneration else { return }
-            if self.tapState == .enabled {
-                self.recoverInterruptedDictation(available: true)
-                self.publishHealth()
-            } else {
-                self.checkHealth(.disabledBySystem)
-            }
+            self.checkHealth(.disabledBySystem)
         }
     }
 
@@ -269,7 +262,17 @@ public final class GlobalHotkeyMonitor {
             recoverInterruptedDictation(available: available)
         }
         if previous != tapState {
-            Self.logger.notice("Hotkey event tap state changed; enabled: \(available, privacy: .public)")
+            Self.logger.notice("Hotkey event tap state changed; enabled: @I(available, privacy: .public)")
+        }
+        if recovery?.isDegraded == true && available && !verificationPending {
+            verificationPending = true
+            let currentGeneration = generation
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak self] in
+                guard let self else { return }
+                self.verificationPending = false
+                guard self.isRunning, self.generation == currentGeneration else { return }
+                self.checkHealth(.periodic)
+            }
         }
         publishHealth()
         return !isUnavailable
@@ -306,7 +309,7 @@ public final class GlobalHotkeyMonitor {
         if stateMachine.hotkey.usesRegisteredHotkey {
             setUnavailable(activeMechanism != "carbonHotkey")
         } else {
-            setUnavailable(tapState != .enabled)
+            setUnavailable(tapState != .enabled || recovery?.isDegraded == true)
         }
     }
 

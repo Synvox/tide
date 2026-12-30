@@ -247,4 +247,35 @@ final class HotkeyDefaultsAndRecoveryTests: XCTestCase {
         XCTAssertNotNil(setup.hotkeyWarning)
         XCTAssertFalse(setup.allRequiredGranted)
     }
+    @MainActor
+    func testRepeatedPermissionDisableDoesNotFlapOrRecreateEveryCheck() {
+        let listener = FakeListener(state: .disabled)
+        listener.access.inputMonitoring = false
+        listener.controller.reset()
+
+        listener.time = 15
+        listener.controller.check(.periodic)
+        XCTAssertEqual(listener.state, .enabled)
+        XCTAssertTrue(listener.controller.isDegraded, "A brief enabled state is not yet a stable recovery")
+
+        for time in [18.0, 21.0, 24.0, 27.0] {
+            listener.time = time
+            listener.state = .disabled
+            listener.controller.check(.periodic)
+            XCTAssertTrue(listener.controller.isDegraded)
+        }
+        XCTAssertEqual(listener.enableCount, 1)
+        XCTAssertEqual(listener.recreateCount, 0)
+
+        listener.time = 28
+        listener.access.inputMonitoring = true
+        listener.controller.check(.periodic)
+        XCTAssertEqual(listener.recreateCount, 1)
+        XCTAssertEqual(listener.state, .enabled)
+
+        listener.time = 29.5
+        listener.controller.check(.periodic)
+        XCTAssertFalse(listener.controller.isDegraded)
+    }
+
 }

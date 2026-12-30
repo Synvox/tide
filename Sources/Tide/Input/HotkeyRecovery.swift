@@ -54,16 +54,22 @@ final class HotkeyRecoveryController {
         self.now = now
     }
 
+    private(set) var isDegraded = false
+    private var lastAttempt: TimeInterval = 0
+
     func reset() {
         lastAccess = access()
-        lastRetry = state() == .enabled ? nil : now()
+        isDegraded = state() != .enabled
+        lastRetry = isDegraded ? now() : nil
+        lastAttempt = now()
     }
 
     @discardableResult
     func replace() -> Bool {
         lastRetry = now()
+        lastAttempt = now()
         recreate()
-        if state() == .enabled { lastRetry = nil }
+        if state() != .enabled { isDegraded = true }
         return state() == .enabled
     }
 
@@ -81,24 +87,41 @@ final class HotkeyRecoveryController {
 
         let current = state()
         if current == .enabled && trigger != .disabledBySystem {
+            // macOS may briefly report a tap as enabled before disabling it again
+            // because permission is missing. Confirm that it stays enabled.
+            if isDegraded && now() - lastAttempt < 1 {
+                return false
+            }
+            isDegraded = false
             lastRetry = nil
             return false
         }
 
+        if current != .enabled && !currentAccess.inputMonitoring {
+            isDegraded = true
+        }
+
+        if isDegraded, let lastRetry, now() - lastRetry < Self.retryInterval {
+            return true
+        }
+
+        lastAttempt = now()
         if current == .disabled || current == .enabled {
             enable()
             if state() == .enabled {
-                lastRetry = nil
+                lastRetry = now()
                 return true
             }
         }
 
+        isDegraded = true
         if let lastRetry, now() - lastRetry < Self.retryInterval {
             return true
         }
         replace()
         return true
     }
+
 }
 
 public enum HotkeyPreferences {
