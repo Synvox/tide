@@ -654,11 +654,11 @@ enum NotchRimStyle {
     static let innerInset: CGFloat = outerLineWidth * 0.95
     static let blendMode: BlendMode = .normal
 
-    /// Bottom to top. Peak around 0.6 at the bottom edge and corners, gone before the notch.
+    /// Bottom to top. Peak of 0.09 at the bottom edge and corners, gone before the notch.
     static let whiteStops: [Gradient.Stop] = [
-        .init(color: .white.opacity(0.6), location: 0),
-        .init(color: .white.opacity(0.42), location: 0.25),
-        .init(color: .white.opacity(0.16), location: 0.55),
+        .init(color: .white.opacity(0.09), location: 0),
+        .init(color: .white.opacity(0.063), location: 0.25),
+        .init(color: .white.opacity(0.024), location: 0.55),
         .init(color: .white.opacity(0), location: 0.8),
         .init(color: .white.opacity(0), location: 1)
     ]
