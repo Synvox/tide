@@ -71,6 +71,7 @@ public final class AppCoordinator: ObservableObject {
     private var pendingRestartAfterStop: Bool = false
     private var dismissTask: Task<Void, Never>?
     private var demoTimer: Timer?
+    private var demoTranscriptTask: Task<Void, Never>?
     private var demoSequenceTask: Task<Void, Never>?
     private var demoTick: Double = 0
     private var terminateObserver: NSObjectProtocol?
@@ -199,6 +200,8 @@ public final class AppCoordinator: ObservableObject {
     }
 
     public func stopDemoPreview() {
+        demoTranscriptTask?.cancel()
+        demoTranscriptTask = nil
         demoTimer?.invalidate()
         demoTimer = nil
         demoSequenceTask?.cancel()
@@ -240,6 +243,22 @@ public final class AppCoordinator: ObservableObject {
             self.startDemoPreview()
             let overlay = self.panelController.model
             switch state {
+            case "listening":
+                // Briefly show the placeholder before the simulated speech arrives.
+                let finalized = overlay.finalizedTranscript
+                let volatile = overlay.volatileTranscript
+                overlay.finalizedTranscript = ""
+                overlay.volatileTranscript = ""
+                self.demoTranscriptTask?.cancel()
+                self.demoTranscriptTask = Task { @MainActor [weak self] in
+                    do {
+                        try await Task.sleep(nanoseconds: 2_400_000_000)
+                    } catch { return }
+                    guard !Task.isCancelled, let self, self.isDemoPreviewActive else { return }
+                    self.panelController.model.finalizedTranscript = finalized
+                    self.panelController.model.volatileTranscript = volatile
+                    self.demoTranscriptTask = nil
+                }
             case "empty":
                 overlay.finalizedTranscript = ""
                 overlay.volatileTranscript = ""
@@ -689,6 +708,7 @@ public final class AppCoordinator: ObservableObject {
     }
 
     deinit {
+        demoTranscriptTask?.cancel()
         demoTimer?.invalidate()
         dismissTask?.cancel()
         activeSessionTask?.cancel()

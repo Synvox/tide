@@ -314,6 +314,8 @@ public struct NotchOverlayView: View {
             case .listening, .finalizing, .polishing:
                 if hasTranscript {
                     transcriptLine
+                } else if model.showsStartSpeakingPlaceholder {
+                    StartSpeakingPlaceholderView()
                 }
 
             case .downloadingModel:
