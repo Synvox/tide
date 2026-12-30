@@ -543,7 +543,7 @@ final class TideTests: XCTestCase {
             XCTAssertTrue(physical.hasPhysicalNotch)
             let top = NotchOverlayLayout.pillTopPadding(metrics: physical)
             XCTAssertGreaterThanOrEqual(top, inset)
-            XCTAssertEqual(top, inset + NotchOverlayLayout.physicalNotchContentGap, accuracy: 0.001)
+            XCTAssertEqual(top, inset, accuracy: 0.001)
 
             for phase in phases {
                 for text in ["", "Hello there", long] {
@@ -556,7 +556,7 @@ final class TideTests: XCTestCase {
                     // Everything below the top padding keeps its original amount of room.
                     let baselineTop = NotchOverlayLayout.pillTopPadding(notchHeight: inset)
                     XCTAssertEqual(height - top, baseline - baselineTop, accuracy: 0.001)
-                    XCTAssertGreaterThan(height, baseline)
+                    XCTAssertEqual(height, baseline, accuracy: 0.001)
 
                     // The black panel remains attached to the top edge and fits all content.
                     let panel = NotchOverlayLayout.panelFrame(metrics: physical, pillHeight: height)
@@ -589,7 +589,7 @@ final class TideTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(NotchOverlayLayout.pillTopPadding(metrics: fallback), 37.5)
     }
 
-    func testContentKeepsCompactTopPaddingWithoutPhysicalNotch() {
+    func testContentPaddingMatchesVirtualNotchWithoutPhysicalNotch() {
         let frame = CGRect(x: 0, y: 0, width: 2560, height: 1440)
         let external = NotchGeometry.metrics(
             screenFrame: frame, safeAreaTop: 0, auxiliaryTopLeftWidth: nil, auxiliaryTopRightWidth: nil
@@ -597,15 +597,15 @@ final class TideTests: XCTestCase {
         XCTAssertFalse(external.hasPhysicalNotch)
         XCTAssertEqual(
             NotchOverlayLayout.pillTopPadding(metrics: external),
-            NotchGeometry.defaultVirtualNotchHeight * 0.34,
+            NotchGeometry.defaultVirtualNotchHeight,
             accuracy: 0.001
         )
-        XCTAssertEqual(NotchOverlayLayout.pillTopPadding(notchHeight: 0), 10)
+        XCTAssertEqual(NotchOverlayLayout.pillTopPadding(notchHeight: 0), 0)
 
         let fixed: [(OverlayPhase, CGFloat)] = [
-            (.hidden, 32), (.starting, 56), (.downloadingModel, 56),
-            (.inserted("Hello"), 50), (.copied("Hello"), 68),
-            (.permissionRequired(["Microphone"]), 72), (.error("Failed"), 72)
+            (.hidden, 32), (.starting, 92), (.downloadingModel, 92),
+            (.inserted("Hello"), 90), (.copied("Hello"), 108),
+            (.permissionRequired(["Microphone"]), 112), (.error("Failed"), 112)
         ]
         for (phase, expected) in fixed {
             XCTAssertEqual(
@@ -616,7 +616,7 @@ final class TideTests: XCTestCase {
         }
 
         let long = String(repeating: "this is a long dictation that keeps going ", count: 40)
-        let expectedChrome = 32 * 0.34 + NotchOverlayLayout.listeningBottomPadding
+        let expectedChrome: CGFloat = 64
         for phase: OverlayPhase in [.listening, .finalizing, .polishing] {
             XCTAssertEqual(
                 NotchOverlayLayout.pillHeight(phase: phase, finalized: "", volatile: "", metrics: external),
@@ -1001,7 +1001,7 @@ final class TideTests: XCTestCase {
             let empty = NotchOverlayLayout.pillHeight(phase: phase, finalized: "", volatile: "", metrics: metrics)
             let chrome = NotchOverlayLayout.listeningChromeHeight(notchHeight: 38, hasPhysicalNotch: true)
             let oneLine = NotchOverlayLayout.pillHeight(phase: phase, finalized: "Hello", volatile: "", metrics: metrics)
-            XCTAssertEqual(empty, 42 + NotchOverlayLayout.listeningBottomPadding
+            XCTAssertEqual(empty, 76
                 + NotchOverlayLayout.transcriptLineHeight + 2, accuracy: 0.001)
             XCTAssertEqual(empty, oneLine, accuracy: 0.001)
         }
@@ -1024,7 +1024,7 @@ final class TideTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(frame.height, height + NotchOverlayLayout.auroraOverflowHeight)
                 XCTAssertGreaterThanOrEqual(NotchOverlayLayout.auroraOverflowHeight, 90)
             }
-            XCTAssertGreaterThanOrEqual(frame.width, NotchOverlayLayout.expandedWidth)
+            XCTAssertGreaterThanOrEqual(frame.width, NotchOverlayLayout.expandedWidth(metrics: metrics))
         }
     }
 
@@ -1102,6 +1102,66 @@ final class TideTests: XCTestCase {
         let high = try spectrum(7000)
         XCTAssertGreaterThan(low.low, low.high)
         XCTAssertGreaterThan(high.high, high.low)
+    }
+
+    func testUniformPaddingAndWidenedPanelForPhysicalAndVirtualNotches() {
+        for (height, physical): (CGFloat, Bool) in [(38, true), (32, false)] {
+            let metrics = NotchMetrics(
+                screenFrame: CGRect(x: 0, y: 0, width: 1728, height: 1117),
+                notchWidth: 196, notchHeight: height, hasPhysicalNotch: physical
+            )
+            let width = NotchOverlayLayout.expandedWidth(metrics: metrics)
+            let bounds = CGRect(x: 0, y: 0, width: width, height: 160)
+            let path = NotchPillShape(topEarRadius: NotchOverlayLayout.expandedEarRadius, bottomCornerRadius: 24).path(in: bounds)
+            let side = NotchOverlayLayout.horizontalPadding(metrics: metrics)
+            XCTAssertEqual(NotchOverlayLayout.pillTopPadding(metrics: metrics), height)
+            // The visible side walls are exactly one notch thickness from the text.
+            XCTAssertTrue(path.contains(CGPoint(x: side - height + 0.5, y: 80)))
+            XCTAssertFalse(path.contains(CGPoint(x: side - height - 0.5, y: 80)))
+            XCTAssertTrue(path.contains(CGPoint(x: width - side + height - 0.5, y: 80)))
+            XCTAssertFalse(path.contains(CGPoint(x: width - side + height + 0.5, y: 80)))
+            XCTAssertEqual(width - 2 * side, NotchOverlayLayout.transcriptWidth)
+            XCTAssertGreaterThan(width, 470)
+            let text = NotchOverlayLayout.transcriptViewportHeight(finalized: "Hello", volatile: "")
+            XCTAssertEqual(
+                NotchOverlayLayout.pillHeight(phase: .listening, finalized: "Hello", volatile: "", metrics: metrics),
+                height + text + height, accuracy: 0.001
+            )
+        }
+        XCTAssertEqual(NotchOverlayLayout.panelOpacity(progress: 0), 1)
+        XCTAssertEqual(NotchOverlayLayout.panelOpacity(progress: 1), 0.40, accuracy: 0.0001)
+        var previous = 1.0
+        for step in 1...100 {
+            let value = NotchOverlayLayout.panelOpacity(progress: Double(step) / 100)
+            XCTAssertLessThanOrEqual(value, previous)
+            previous = value
+        }
+    }
+
+    func testAuroraColorFollowsVolumeAndLingersAfterSpeech() {
+        var motion = AuroraMotion()
+        XCTAssertEqual(motion.saturation, 0)
+        XCTAssertEqual(motion.colorIntensity, 1)
+        for _ in 0..<12 {
+            motion.advance(level: 0.95, spectrum: nil, deltaTime: 1.0 / 60.0)
+        }
+        XCTAssertGreaterThan(motion.saturation, 1.0)
+        XCTAssertLessThanOrEqual(motion.saturation, AuroraTuning.loudSaturation)
+        XCTAssertGreaterThan(motion.colorIntensity, 1)
+        let loud = motion.saturation
+        for _ in 0..<15 {
+            motion.advance(level: 0, spectrum: nil, deltaTime: 1.0 / 60.0)
+        }
+        XCTAssertLessThan(motion.saturation, loud)
+        XCTAssertGreaterThan(motion.saturation, 0.3)
+        for _ in 0..<240 {
+            motion.advance(level: 0, spectrum: nil, deltaTime: 1.0 / 60.0)
+        }
+        XCTAssertEqual(motion.saturation, 0, accuracy: 0.001)
+        for _ in 0..<120 {
+            motion.advance(level: 0.07, spectrum: nil, deltaTime: 1.0 / 60.0)
+        }
+        XCTAssertEqual(motion.saturation, 0, accuracy: 0.001)
     }
 
 }

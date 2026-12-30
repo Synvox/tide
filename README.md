@@ -41,7 +41,7 @@ The corrected text is what gets copied, or pasted when Auto-paste is on.
 
 ## Aurora visualizer
 
-While you dictate, your transcript appears directly below the notch, and an aurora of luminous ribbons follows the panel's bottom edge, glowing onto the desktop below. The ribbons flow, twist, and brighten with each syllable, respond to low, mid, and high speech frequencies, and settle into a gentle drift when you pause.
+While you dictate, your transcript appears directly below the notch, with the same padding on the left, right, and bottom as the thickness of the notch. An aurora of luminous ribbons sits behind the panel, centered on its bottom edge, so half the light glows through the translucent lower part of the panel and half spills onto the desktop below. The ribbons flow, twist, and brighten with each syllable, respond to low, mid, and high speech frequencies, and settle into a gentle drift when you pause. They are silver when you are quiet and gain their full color as your voice gets louder.
 
 Aurora visualizer ported from React Bits “Strands” by David Haz, https://reactbits.dev.
 

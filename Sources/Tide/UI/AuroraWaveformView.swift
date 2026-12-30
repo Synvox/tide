@@ -3,7 +3,7 @@ import Metal
 import QuartzCore
 import SwiftUI
 
-/// Aurora voice visualizer anchored to the notch panel's bottom edge, behind its text.
+/// Aurora voice visualizer centered on the notch panel's bottom edge, behind the panel.
 ///
 /// Strands.metal.txt is compiled at runtime with \`MTLDevice.makeLibrary(source:)\`,
 /// so building Tide does not require Xcode's optional Metal toolchain.
@@ -212,8 +212,8 @@ final class AuroraNSView: NSView {
         let m = motionState.motion
         let scale = Float(window?.backingScaleFactor ?? 2)
         var uniforms = AuroraUniforms(
-            canvas: SIMD4<Float>(Float(drawable.texture.width), Float(drawable.texture.height), scale, 0),
-            ribbon: SIMD4<Float>(Float(ribbon.midX), Float(ribbon.midY), Float(max(1, ribbon.width)), 0),
+            canvas: SIMD4<Float>(Float(drawable.texture.width), Float(drawable.texture.height), scale, motionState.saturation),
+            ribbon: SIMD4<Float>(Float(ribbon.midX), Float(ribbon.midY), Float(max(1, ribbon.width)), motionState.colorIntensity),
             motion: SIMD4<Float>(m.x, m.y, m.z, motionState.glintPhase),
             shape: SIMD4<Float>(motionState.shaderLevel, intro, motionState.amplitude, motionState.waviness),
             light: SIMD4<Float>(

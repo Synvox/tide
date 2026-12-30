@@ -109,7 +109,11 @@ public struct NotchOverlayView: View {
     }
 
     private var targetWidth: CGFloat {
-        shapeExpanded ? NotchOverlayLayout.expandedWidth : model.metrics.notchWidth + 24
+        shapeExpanded ? expandedWidth : model.metrics.notchWidth + 24
+    }
+
+    private var expandedWidth: CGFloat {
+        NotchOverlayLayout.expandedWidth(metrics: model.metrics)
     }
 
     private var cueExtraHeight: CGFloat {
@@ -119,6 +123,10 @@ public struct NotchOverlayView: View {
         guard visible else { return 0 }
         if !hasTranscript, displayPhase == .listening || displayPhase == .finalizing || displayPhase == .polishing {
             return 14
+        }
+        // Leave room for the struck-through text as well as the command chip.
+        if model.commandCue != nil && !model.commandRemovedText.isEmpty {
+            return 42
         }
         return 22
     }
@@ -149,7 +157,7 @@ public struct NotchOverlayView: View {
 
     private var pill: NotchPillShape {
         NotchPillShape(
-            topEarRadius: shapeExpanded ? 14 : 10,
+            topEarRadius: shapeExpanded ? NotchOverlayLayout.expandedEarRadius : 10,
             bottomCornerRadius: shapeExpanded ? 24 : 12
         )
     }
@@ -158,7 +166,7 @@ public struct NotchOverlayView: View {
         AnimatedNotchClip(
             width: targetWidth,
             height: targetHeight,
-            topEarRadius: shapeExpanded ? 14 : 10,
+            topEarRadius: shapeExpanded ? NotchOverlayLayout.expandedEarRadius : 10,
             bottomCornerRadius: shapeExpanded ? 24 : 12
         )
     }
@@ -172,27 +180,33 @@ public struct NotchOverlayView: View {
         ) + ((model.commandCue != nil && !model.commandRemovedText.isEmpty) ? 19 : 0)
 
         return ZStack(alignment: .top) {
-            ZStack {
-                pill.fill(Color.black)
-                pill.stroke(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.08), Color.white.opacity(0.16)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: shapeExpanded ? 0.75 : 0
-                )
+            // Cast the shadow behind the aurora. Only the outer shadow is drawn,
+            // so it neither covers nor darkens the ribbons.
+            pill.fill(Color.black)
+                .frame(width: targetWidth, height: targetHeight, alignment: .top)
+                .shadow(color: Color.black.opacity(shapeExpanded ? 0.30 : 0.0), radius: 12, x: 0, y: 6)
+                .mask {
+                    OuterNotchMask(clip: clip)
+                        .fill(style: FillStyle(eoFill: true))
+                }
+                .opacity(shapeExpanded ? 1.0 : 0.0)
+                .animation(.spring(response: 0.32, dampingFraction: 0.86), value: contentHeight)
                 .allowsHitTesting(false)
-            }
-            .frame(width: targetWidth, height: targetHeight, alignment: .top)
-            .clipShape(clip)
-            .shadow(color: Color.black.opacity(shapeExpanded ? 0.30 : 0.0), radius: 12, x: 0, y: 6)
-            .opacity(shapeExpanded ? 1.0 : 0.0)
-            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: contentHeight)
 
-            // The aurora sits between the black background and the transcript.
-            // It is deliberately outside the pill clip so its light can spill
-            // past the bottom edge onto the desktop.
+            // Keep desktop content from washing out the light inside the panel.
+            // The lower part transitions from black to the aurora's own colors.
+            if showsAurora && AuroraWaveformView.isAvailable {
+                pill.fill(Color.black)
+                    .frame(width: targetWidth, height: targetHeight, alignment: .top)
+                    .clipShape(clip)
+                    .opacity(shapeExpanded ? 1.0 : 0.0)
+                    .animation(.spring(response: 0.32, dampingFraction: 0.86), value: contentHeight)
+                    .allowsHitTesting(false)
+                    .transition(.identity)
+            }
+
+            // The aurora is behind the panel, centered on its bottom edge.
+            // Its lower half spills onto the desktop without a rectangular clip.
             if (isExpanded || contentMounted) && showsAurora && AuroraWaveformView.isAvailable {
                 Color.clear
                     .frame(width: canvas.width, height: canvas.height)
@@ -201,6 +215,7 @@ public struct NotchOverlayView: View {
                         pillWidth: targetWidth,
                         textTop: top,
                         textBottom: textBottom,
+                        expandedWidth: expandedWidth,
                         hasText: hasTranscript,
                         canvas: canvas,
                         level: model.voiceLevel,
@@ -213,6 +228,42 @@ public struct NotchOverlayView: View {
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
+
+            ZStack {
+                pill.fill(Color.black)
+                    .mask {
+                        VStack(spacing: 0) {
+                            Rectangle().fill(Color.white)
+                            if showsAurora && AuroraWaveformView.isAvailable {
+                                LinearGradient(
+                                    stops: (0...8).map { step in
+                                        let t = Double(step) / 8
+                                        return Gradient.Stop(
+                                            color: Color.white.opacity(NotchOverlayLayout.panelOpacity(progress: t)),
+                                            location: t
+                                        )
+                                    },
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                                .frame(height: min(NotchOverlayLayout.contentPadding(notchHeight: model.metrics.notchHeight), targetHeight * 0.5))
+                            }
+                        }
+                    }
+                pill.stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.08), Color.white.opacity(0.16)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: shapeExpanded ? 0.75 : 0
+                )
+                .allowsHitTesting(false)
+            }
+            .frame(width: targetWidth, height: targetHeight, alignment: .top)
+            .clipShape(clip)
+            .opacity(shapeExpanded ? 1.0 : 0.0)
+            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: contentHeight)
 
             ZStack(alignment: .top) {
                 if isExpanded || contentMounted {
@@ -275,10 +326,10 @@ public struct NotchOverlayView: View {
     private var panelContent: some View {
         ZStack(alignment: .top) {
             expandedContent
-                .padding(.horizontal, NotchOverlayLayout.horizontalPadding)
+                .padding(.horizontal, NotchOverlayLayout.horizontalPadding(metrics: model.metrics))
                 .padding(.top, NotchOverlayLayout.pillTopPadding(metrics: model.metrics))
-                .padding(.bottom, showsAurora ? NotchOverlayLayout.listeningBottomPadding : 14)
-                .frame(width: NotchOverlayLayout.expandedWidth, alignment: .top)
+                .padding(.bottom, NotchOverlayLayout.contentPadding(notchHeight: model.metrics.notchHeight))
+                .frame(width: expandedWidth, alignment: .top)
                 .shadow(color: showsAurora ? Color.black.opacity(0.9) : Color.clear, radius: 2, x: 0, y: 1)
 
             cueOverlay
@@ -289,10 +340,10 @@ public struct NotchOverlayView: View {
                     isActive: displayPhase == .listening
                 )
                 .padding(.bottom, 2)
-                .frame(width: NotchOverlayLayout.expandedWidth, height: contentHeight, alignment: .bottom)
+                .frame(width: expandedWidth, height: contentHeight, alignment: .bottom)
             }
         }
-        .frame(width: NotchOverlayLayout.expandedWidth, alignment: .top)
+        .frame(width: expandedWidth, alignment: .top)
         .opacity(contentVisible ? 1 : 0)
         .scaleEffect(contentVisible ? 1 : 0.96, anchor: .top)
         .allowsHitTesting(isExpanded && contentVisible)
@@ -313,7 +364,6 @@ public struct NotchOverlayView: View {
                         .foregroundStyle(.white.opacity(0.75))
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.top, 4)
 
             case .listening, .finalizing, .polishing:
                 if hasTranscript {
@@ -330,7 +380,6 @@ public struct NotchOverlayView: View {
                         .foregroundStyle(.white.opacity(0.75))
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.top, 4)
 
             case .copied(let preview):
                 VStack(alignment: .leading, spacing: 5) {
@@ -447,9 +496,9 @@ public struct NotchOverlayView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
         }
-        .padding(.horizontal, NotchOverlayLayout.horizontalPadding)
-        .padding(.bottom, 8)
-        .frame(width: NotchOverlayLayout.expandedWidth, height: contentHeight, alignment: .bottom)
+        .padding(.horizontal, NotchOverlayLayout.horizontalPadding(metrics: model.metrics))
+        .padding(.bottom, NotchOverlayLayout.contentPadding(notchHeight: model.metrics.notchHeight))
+        .frame(width: expandedWidth, height: contentHeight, alignment: .bottom)
         .allowsHitTesting(false)
         .animation(.easeOut(duration: 0.18), value: model.commandCue)
     }
@@ -523,6 +572,7 @@ private struct AnchoredAurora: AnimatableModifier {
     var pillWidth: CGFloat
     let textTop: CGFloat
     var textBottom: CGFloat
+    let expandedWidth: CGFloat
     let hasText: Bool
     let canvas: CGSize
     let level: CGFloat
@@ -539,7 +589,7 @@ private struct AnchoredAurora: AnimatableModifier {
     }
 
     func body(content: Content) -> some View {
-        let scale = max(0.2, pillWidth / NotchOverlayLayout.expandedWidth)
+        let scale = max(0.2, pillWidth / expandedWidth)
         let width = NotchOverlayLayout.transcriptWidth * scale
         AuroraWaveformView(
             level: level,
@@ -577,5 +627,22 @@ private struct AnimatedNotchClip: Shape {
         let bounds = CGRect(x: rect.midX - max(0, width) / 2, y: rect.minY, width: max(0, width), height: max(0, height))
         return NotchPillShape(topEarRadius: topEarRadius, bottomCornerRadius: bottomCornerRadius)
             .path(in: bounds)
+    }
+}
+
+/// Everything outside the current notch shape, used to keep the panel shadow outer.
+private struct OuterNotchMask: Shape {
+    var clip: AnimatedNotchClip
+
+    var animatableData: AnimatedNotchClip.AnimatableData {
+        get { clip.animatableData }
+        set { clip.animatableData = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.addRect(rect.insetBy(dx: -120, dy: -120))
+        path.addPath(clip.path(in: rect))
+        return path
     }
 }

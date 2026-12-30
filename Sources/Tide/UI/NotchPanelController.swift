@@ -146,9 +146,9 @@ public final class NotchPanelController {
             metrics: metrics
         )
         let rect = CGRect(
-            x: panel.frame.midX - NotchOverlayLayout.expandedWidth / 2,
+            x: panel.frame.midX - NotchOverlayLayout.expandedWidth(metrics: metrics) / 2,
             y: panel.frame.maxY - height,
-            width: NotchOverlayLayout.expandedWidth,
+            width: NotchOverlayLayout.expandedWidth(metrics: metrics),
             height: height
         )
         let ignore = !rect.contains(NSEvent.mouseLocation)

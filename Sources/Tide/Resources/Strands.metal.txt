@@ -11,8 +11,8 @@ struct AuroraVertexOut {
 };
 
 struct AuroraUniforms {
-    float4 canvas;    // drawable width, height, pixels per point, unused
-    float4 ribbon;    // ribbon center x/y and original framing width, in top-down points
+    float4 canvas;    // drawable width, height, pixels per point, saturation
+    float4 ribbon;    // ribbon center x/y and original framing width, in top-down points; intensity
     float4 motion;    // twist, bulge height, bulge position, glint phase
     float4 shape;     // level, intro, amplitude, waviness
     float4 light;     // spread, brightness, transcript bottom, text top (negative if none)
@@ -41,7 +41,6 @@ constant float uGlow = 1.0;
 constant float uTaper = 1.0;
 constant float uHueShift = 0.0;
 constant float uIntensity = 1.0;
-constant float uSaturation = 1.0;
 constant float uScale = 1.0;
 constant float uLight = 0.0;
 constant float uOpacity = 1.0;
@@ -53,7 +52,7 @@ float3 hueRotate(float3 c, float a) {
     yiq.yz = float2x2(float2(ca, sa), float2(-sa, ca)) * yiq.yz;
     return max(toRgb * yiq, 0.0);
 }
-float3 grade(float3 c) {
+float3 grade(float3 c, float uSaturation) {
     float g = dot(c, float3(0.2126, 0.7152, 0.0722));
     c = clamp(mix(float3(g), c, 1.5 * uSaturation), 0.0, 1.0);
     return hueRotate(c, uHueShift * 6.2831853);
@@ -89,21 +88,32 @@ float axis(float x, float uAmplitude) {
 }
 float softp(float z) { return 0.03 * log(1.0 + exp(clamp(z / 0.03, -60.0, 60.0))); }
 
-float3 strandsLight(float2 u, float fp, float bend, float level, float3 uMotion, float uIntro, constant AuroraUniforms &U, thread float &halo) {
+// x: main sheet height; y: secondary twisting sheet height; z: cos(phase); w: envelope.
+float4 sheetHeights(float x, float level, float3 uMotion, constant AuroraUniforms &U) {
     float uAmplitude = U.shape.z;
-    float uWaviness = U.shape.w;
-    float uSpread = U.light.x;
     float amp = level < 0.65 ? mix(0.25, 1.0, sstep(0.0, 0.65, level)) : mix(1.0, 1.12, (level - 0.65) / 0.35);
     float grow = clamp((amp - 0.25) / 0.75, 0.0, 1.25);
-    float x = u.x / uScale; float uy = u.y; float ya = axis(x, uAmplitude);
     float taper = max(uTaper, 0.05);
     float bx = 0.0437 + uMotion.z + uLean.x * 0.08;
     float bump = exp(-pow((x - bx) / (0.6879 * taper), 2.0));
     float hW = 0.02 + softp(-0.12 + 0.5324 * uAmplitude * grow * uMotion.y * bump - 0.02);
-    float k = 1.0 * uWaviness;
+    float k = 1.0 * U.shape.w;
     float cphi = cos(0.5 * PI + k * (x + 0.0664) + uMotion.x);
-    float envC = (0.0886 + 0.3 * exp(-pow((x - 0.0634) / 0.6873, 2.0))) * uSpread * grow;
+    float envC = (0.0886 + 0.3 * exp(-pow((x - 0.0634) / 0.6873, 2.0))) * U.light.x * grow;
     float hC = -envC * tanh(cphi / 0.6);
+    return float4(hW, hC, cphi, envC);
+}
+
+float3 strandsLight(float2 u, float fp, float bend, float level, float3 uMotion, float uIntro, constant AuroraUniforms &U, thread float &halo) {
+    float uAmplitude = U.shape.z;
+    float amp = level < 0.65 ? mix(0.25, 1.0, sstep(0.0, 0.65, level)) : mix(1.0, 1.12, (level - 0.65) / 0.35);
+    float x = u.x / uScale; float uy = u.y; float ya = axis(x, uAmplitude);
+    float taper = max(uTaper, 0.05);
+    float4 sheets = sheetHeights(x, level, uMotion, U);
+    float hW = sheets.x;
+    float hC = sheets.y;
+    float cphi = sheets.z;
+    float envC = sheets.w;
     float th = 0.051 * uThickness * exp(-pow(cphi / 0.5, 2.0));
     float sig = sqrt(pow(0.005 + 0.05 * bend, 2.0) + fp * fp + th * th);
     float sigB = sqrt(0.0064 * max(uGlow, 0.05) * max(uGlow, 0.05) + fp * fp + th * th);
@@ -162,16 +172,22 @@ fragment half4 tideAurora(AuroraVertexOut in [[stage_in]], constant AuroraUnifor
     float width = max(U.ribbon.z, 1.0);
     float level = clamp(U.shape.x, 0.0, 1.0);
     float appear = smoothstep(0.0, 0.35, U.shape.y);
-    // Lower, compact arch keeps most of the transcript above the brightest light.
-    float verticalFit = d.y >= 0.0 ? 3.05 : 2.85;
-    float2 u = float2(d.x * 1.15, d.y * verticalFit) * (1.56 / width) + float2(0.0, -0.25);
+    // Put the middle of the combined ribbons exactly on the panel's bottom edge,
+    // following that edge across the width so half the effect lies on either side.
+    float verticalFit = 2.9;
+    float x = d.x * 1.15 * (1.56 / width);
+    float4 sheets = sheetHeights(x / uScale, level, U.motion.xyz, U);
+    float upper = max(sheets.x, max(sheets.y, 0.0));
+    float lower = min(sheets.y, 0.0);
+    float center = axis(x / uScale, U.shape.z) + 0.5 * (upper + lower);
+    float2 u = float2(x, d.y * verticalFit * (1.56 / width) + center);
     float fp = (0.78 / width) * verticalFit / max(U.canvas.z, 0.001);
     float halo;
     float3 L = strandsLight(u, fp, 0.0, level, U.motion.xyz, U.shape.y, U, halo);
 
     // Soft colored light continuing below the edge onto the desktop.
     float spillX = u.x / 0.48;
-    float spillY = d.y < 0.0 ? -d.y / (22.0 + 18.0 * level) : d.y / 12.0;
+    float spillY = abs(d.y) / (20.0 + 16.0 * level);
     float spill = exp(-spillX * spillX - spillY * spillY);
     float3 spillColor = mix(uColors[5], uColors[2], sstep(-0.5, 0.1, u.x));
     spillColor = mix(spillColor, uColors[6], sstep(0.15, 0.65, u.x));
@@ -180,20 +196,13 @@ fragment half4 tideAurora(AuroraVertexOut in [[stage_in]], constant AuroraUnifor
     // Natural horizontal falloff.
     float taperEnd = exp(-pow(abs(u.x) / 0.70, 4.0));
     L *= taperEnd * U.light.y;
-    float3 col = grade(1.0 - exp(-L)) * appear;
-
-    // Dim only the light behind the transcript, preserving the glow below it.
-    float readability = 1.0;
-    if (U.light.w >= 0.0) {
-        float afterText = smoothstep(U.light.z - 5.0, U.light.z + 10.0, pt.y);
-        readability = mix(0.30, 1.0, afterText);
-    }
-    col *= readability;
+    L *= U.ribbon.w;
+    float3 col = grade(1.0 - exp(-L), U.canvas.w) * appear;
 
     // Fade all light to zero before reaching any boundary of the transparent window.
     float2 canvas = U.canvas.xy / max(U.canvas.z, 0.001);
     float downward = 1.0 - smoothstep(48.0, 94.0, -d.y);
-    float upward = 1.0 - smoothstep(115.0, 175.0, d.y);
+    float upward = 1.0 - smoothstep(48.0, 94.0, d.y);
     float sides = smoothstep(0.0, 32.0, min(pt.x, canvas.x - pt.x));
     float bottom = smoothstep(0.0, 12.0, canvas.y - pt.y);
     col *= downward * upward * sides * bottom;

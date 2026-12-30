@@ -4,13 +4,28 @@ import Foundation
 /// Shared layout math for the expanded notch pill so SwiftUI content and the hosting
 /// NSPanel agree on the pill's size. The panel stays at its maximum size, pinned to the top.
 public enum NotchOverlayLayout {
-    public static let expandedWidth: CGFloat = 470
-    public static let horizontalPadding: CGFloat = 26
+    /// Concave ears extend beyond the visible side walls of the expanded panel.
+    public static let expandedEarRadius: CGFloat = 14
+    /// Keeps the same comfortable line length while the panel widens with its padding.
+    public static let transcriptWidth: CGFloat = 418
+
+    /// Left, right, and bottom framing match the thickness of the notch.
+    public static func contentPadding(notchHeight: CGFloat) -> CGFloat {
+        max(0, notchHeight)
+    }
+
+    /// Inset from the outer frame, including the ears, measured to the visible side walls.
+    public static func horizontalPadding(metrics: NotchMetrics) -> CGFloat {
+        contentPadding(notchHeight: metrics.notchHeight) + expandedEarRadius
+    }
+
+    public static func expandedWidth(metrics: NotchMetrics) -> CGFloat {
+        transcriptWidth + horizontalPadding(metrics: metrics) * 2
+    }
+
     /// Extra transparent room around the pill for its drop shadow.
     public static let shadowMargin: CGFloat = 36
     public static let maxTranscriptLines = 6
-    /// Room below the transcript for the bottom-anchored aurora.
-    public static let listeningBottomPadding: CGFloat = 26
     /// Transparent space below the pill where the aurora fades onto the desktop.
     public static let auroraOverflowHeight: CGFloat = 100
     public static let auroraSideMargin: CGFloat = 60
@@ -27,10 +42,6 @@ public enum NotchOverlayLayout {
 
     public static var maxTranscriptHeight: CGFloat {
         transcriptLineHeight * CGFloat(maxTranscriptLines) + 2
-    }
-
-    public static var transcriptWidth: CGFloat {
-        expandedWidth - horizontalPadding * 2
     }
 
     public static func combinedTranscript(finalized: String, volatile: String) -> String {
@@ -64,16 +75,9 @@ public enum NotchOverlayLayout {
         transcriptTextHeight(finalized: finalized, volatile: volatile) > maxTranscriptHeight + 0.5
     }
 
-    /// Small gap between the bottom of a physical notch and the first line of content.
-    public static let physicalNotchContentGap: CGFloat = 4
-
-    /// Top padding for expanded content. The black pill itself always reaches the top
-    /// edge of the screen; only its content is pushed below a physical notch.
+    /// Text begins directly below the physical or virtual notch.
     public static func pillTopPadding(notchHeight: CGFloat, hasPhysicalNotch: Bool = false) -> CGFloat {
-        if hasPhysicalNotch {
-            return notchHeight + physicalNotchContentGap
-        }
-        return max(10, notchHeight * 0.34)
+        contentPadding(notchHeight: notchHeight)
     }
 
     public static func pillTopPadding(metrics: NotchMetrics) -> CGFloat {
@@ -82,7 +86,16 @@ public enum NotchOverlayLayout {
 
     /// Height excluding the transcript while listening: top and bottom padding.
     public static func listeningChromeHeight(notchHeight: CGFloat, hasPhysicalNotch: Bool = false) -> CGFloat {
-        pillTopPadding(notchHeight: notchHeight, hasPhysicalNotch: hasPhysicalNotch) + listeningBottomPadding
+        pillTopPadding(notchHeight: notchHeight, hasPhysicalNotch: hasPhysicalNotch)
+            + contentPadding(notchHeight: notchHeight)
+    }
+
+    /// Smooth transition across the bottom padding, from opaque black to translucent black.
+    public static let panelBottomOpacity: Double = 0.40
+    public static func panelOpacity(progress: Double) -> Double {
+        let t = min(1, max(0, progress))
+        let eased = t * t * (3 - 2 * t)
+        return 1 + (panelBottomOpacity - 1) * eased
     }
 
     public static func pillHeight(
@@ -107,15 +120,12 @@ public enum NotchOverlayLayout {
         notchHeight: CGFloat,
         hasPhysicalNotch: Bool = false
     ) -> CGFloat {
-        // Grow fixed-height states by the same amount as their top padding so the
-        // content below the notch keeps all of its original space.
-        let extraTop = pillTopPadding(notchHeight: notchHeight, hasPhysicalNotch: hasPhysicalNotch)
-            - pillTopPadding(notchHeight: notchHeight)
+        let fixedChrome = listeningChromeHeight(notchHeight: notchHeight, hasPhysicalNotch: hasPhysicalNotch)
         switch phase {
         case .hidden:
             return notchHeight
         case .starting, .downloadingModel:
-            return 56 + extraTop
+            return fixedChrome + 28
         case .listening, .finalizing, .polishing:
             if finalized.isEmpty && volatile.isEmpty {
                 // No instructional line: a compact panel for the bottom-anchored aurora.
@@ -125,11 +135,11 @@ public enum NotchOverlayLayout {
             let chrome = listeningChromeHeight(notchHeight: notchHeight, hasPhysicalNotch: hasPhysicalNotch)
             return chrome + transcriptViewportHeight(finalized: finalized, volatile: volatile)
         case .inserted:
-            return 50 + extraTop
+            return fixedChrome + 26
         case .copied:
-            return 68 + extraTop
+            return fixedChrome + 44
         case .permissionRequired, .error:
-            return 72 + extraTop
+            return fixedChrome + 48
         }
     }
 
@@ -140,8 +150,7 @@ public enum NotchOverlayLayout {
             notchHeight: metrics.notchHeight,
             hasPhysicalNotch: metrics.hasPhysicalNotch
         ) + maxTranscriptHeight + 24
-        let extraTop = pillTopPadding(metrics: metrics) - pillTopPadding(notchHeight: metrics.notchHeight)
-        let maximum = max(listening, 108 + extraTop, metrics.notchHeight)
+        let maximum = max(listening, metrics.notchHeight * 2 + 96, metrics.notchHeight)
         // Extra room for the slight overshoot of the opening spring.
         return panelFrame(metrics: metrics, pillHeight: ceil(maximum) + 12)
     }
@@ -149,7 +158,7 @@ public enum NotchOverlayLayout {
     /// Frame of the hosting panel: top-anchored to the screen's top edge, centered,
     /// large enough for the pill plus its shadow.
     public static func panelFrame(metrics: NotchMetrics, pillHeight: CGFloat) -> CGRect {
-        let width = max(expandedWidth, metrics.notchWidth + 64) + auroraSideMargin * 2
+        let width = max(expandedWidth(metrics: metrics), metrics.notchWidth + 64) + auroraSideMargin * 2
         let height = max(pillHeight, metrics.notchHeight) + auroraOverflowHeight
         let originX = metrics.screenFrame.midX - width / 2.0
         let originY = metrics.screenFrame.maxY - height

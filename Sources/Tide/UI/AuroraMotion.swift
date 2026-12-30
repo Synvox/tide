@@ -36,6 +36,15 @@ enum AuroraTuning {
     static let springStiffness: Float = 85
     static let springDamping: Float = 12
     static let burstDecay: Float = 0.28
+
+    // Color follows volume: silver in silence, the full aurora palette in loud speech.
+    static let colorAttack: Float = 0.08
+    static let colorRelease: Float = 0.50
+    static let colorLevelStart: Float = 0.08
+    static let colorLevelEnd: Float = 0.60
+    static let quietSaturation: Float = 0
+    static let loudSaturation: Float = 1.15
+    static let loudIntensity: Float = 1.12
 }
 
 /// Integrated motion state: speech advances phases continuously, so ribbons keep
@@ -48,6 +57,7 @@ struct AuroraMotion {
     private(set) var pulse: Float = 0
     private(set) var burst: Float = 0
     private(set) var onsetCount = 0
+    private(set) var colorLevel: Float = 0
 
     private var pulseVelocity: Float = 0
     private var baseline: Float = 0
@@ -74,6 +84,7 @@ struct AuroraMotion {
         let voice = min(max((raw - T.noiseFloor) / (1 - T.noiseFloor), 0), 1)
 
         activity = Self.approach(activity, voice, dt, voice > activity ? T.attack : T.release)
+        colorLevel = Self.approach(colorLevel, voice, dt, voice > colorLevel ? T.colorAttack : T.colorRelease)
         pace = Self.approach(pace, activity, dt, activity > pace ? T.paceAttack : T.paceRelease)
 
         cooldown -= dt
@@ -151,6 +162,20 @@ struct AuroraMotion {
     var shaderLevel: Float {
         let base = AuroraTuning.restingShaderLevel
         return min(1, base + (1 - base) * min(1, activity + 0.18 * max(pulse, 0)))
+    }
+
+    var colorAmount: Float {
+        typealias T = AuroraTuning
+        let t = min(1, max(0, (colorLevel - T.colorLevelStart) / (T.colorLevelEnd - T.colorLevelStart)))
+        return t * t * (3 - 2 * t)
+    }
+
+    var saturation: Float {
+        Self.mix(AuroraTuning.quietSaturation, AuroraTuning.loudSaturation, colorAmount)
+    }
+
+    var colorIntensity: Float {
+        Self.mix(1, AuroraTuning.loudIntensity, colorAmount)
     }
 
     var brightness: Float {
