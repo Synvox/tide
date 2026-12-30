@@ -95,7 +95,6 @@ public struct NotchOverlayView: View {
     @State private var shapeExpanded = false
     @State private var contentVisible = false
     @State private var contentMounted = false
-    @State private var measuredBounds: [String: CGRect] = [:]
 
     public init(model: NotchOverlayModel) {
         self.model = model
@@ -155,31 +154,26 @@ public struct NotchOverlayView: View {
         )
     }
 
-    private var ribbonBounds: CGRect {
-        if let measured = measuredBounds["ribbon"], measured.width > 1 {
-            return measured
-        }
-        return CGRect(
-            x: NotchOverlayLayout.horizontalPadding,
-            y: NotchOverlayLayout.pillTopPadding(metrics: model.metrics),
-            width: NotchOverlayLayout.transcriptWidth,
-            height: NotchOverlayLayout.auroraHeight
+    private var clip: AnimatedNotchClip {
+        AnimatedNotchClip(
+            width: targetWidth,
+            height: targetHeight,
+            topEarRadius: shapeExpanded ? 14 : 10,
+            bottomCornerRadius: shapeExpanded ? 24 : 12
         )
     }
 
-    private var maximumContentHeight: CGFloat {
-        NotchOverlayLayout.fixedPanelFrame(metrics: model.metrics).height - NotchOverlayLayout.shadowMargin
-    }
-
     public var body: some View {
-        ZStack(alignment: .top) {
-            ZStack(alignment: .top) {
+        let canvas = NotchOverlayLayout.fixedPanelFrame(metrics: model.metrics).size
+        let top = NotchOverlayLayout.pillTopPadding(metrics: model.metrics)
+        let textBottom = top + NotchOverlayLayout.transcriptViewportHeight(
+            finalized: model.finalizedTranscript,
+            volatile: model.volatileTranscript
+        ) + ((model.commandCue != nil && !model.commandRemovedText.isEmpty) ? 19 : 0)
+
+        return ZStack(alignment: .top) {
+            ZStack {
                 pill.fill(Color.black)
-
-                if isExpanded || contentMounted {
-                    panelContent
-                }
-
                 pill.stroke(
                     LinearGradient(
                         colors: [Color.white.opacity(0.08), Color.white.opacity(0.16)],
@@ -191,15 +185,42 @@ public struct NotchOverlayView: View {
                 .allowsHitTesting(false)
             }
             .frame(width: targetWidth, height: targetHeight, alignment: .top)
-            .clipShape(
-                AnimatedNotchClip(
-                    width: targetWidth,
-                    height: targetHeight,
-                    topEarRadius: shapeExpanded ? 14 : 10,
-                    bottomCornerRadius: shapeExpanded ? 24 : 12
-                )
-            )
-            .shadow(color: Color.black.opacity(shapeExpanded ? 0.45 : 0.0), radius: 18, x: 0, y: 10)
+            .clipShape(clip)
+            .shadow(color: Color.black.opacity(shapeExpanded ? 0.30 : 0.0), radius: 12, x: 0, y: 6)
+            .opacity(shapeExpanded ? 1.0 : 0.0)
+            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: contentHeight)
+
+            // The aurora sits between the black background and the transcript.
+            // It is deliberately outside the pill clip so its light can spill
+            // past the bottom edge onto the desktop.
+            if (isExpanded || contentMounted) && showsAurora && AuroraWaveformView.isAvailable {
+                Color.clear
+                    .frame(width: canvas.width, height: canvas.height)
+                    .modifier(AnchoredAurora(
+                        bottom: targetHeight,
+                        pillWidth: targetWidth,
+                        textTop: top,
+                        textBottom: textBottom,
+                        hasText: hasTranscript,
+                        canvas: canvas,
+                        level: model.voiceLevel,
+                        isActive: displayPhase == .listening,
+                        spectrum: model.audioSpectrum
+                    ))
+                    .animation(.spring(response: 0.32, dampingFraction: 0.86), value: contentHeight)
+                    .opacity(contentVisible ? 1 : 0)
+                    .opacity(shapeExpanded ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+
+            ZStack(alignment: .top) {
+                if isExpanded || contentMounted {
+                    panelContent
+                }
+            }
+            .frame(width: targetWidth, height: targetHeight, alignment: .top)
+            .clipShape(clip)
             .opacity(shapeExpanded ? 1.0 : 0.0)
             .animation(.spring(response: 0.32, dampingFraction: 0.86), value: contentHeight)
         }
@@ -256,54 +277,26 @@ public struct NotchOverlayView: View {
             expandedContent
                 .padding(.horizontal, NotchOverlayLayout.horizontalPadding)
                 .padding(.top, NotchOverlayLayout.pillTopPadding(metrics: model.metrics))
-                .padding(.bottom, 14)
+                .padding(.bottom, showsAurora ? NotchOverlayLayout.listeningBottomPadding : 14)
                 .frame(width: NotchOverlayLayout.expandedWidth, alignment: .top)
-                .shadow(color: showsAurora ? Color.black.opacity(0.8) : Color.clear, radius: 2, x: 0, y: 1)
-                .background(alignment: .top) {
-                    if showsAurora && AuroraWaveformView.isAvailable {
-                        // Full-size background preserves top-to-bottom coordinates without
-                        // affecting the layout of the text above it.
-                        GeometryReader { _ in
-                            AuroraWaveformView(
-                                level: model.voiceLevel,
-                                isActive: displayPhase == .listening,
-                                rendering: isExpanded || contentMounted,
-                                spectrum: model.audioSpectrum,
-                                ribbon: ribbonBounds,
-                                textTop: hasTranscript
-                                    ? (measuredBounds["text"]?.minY ?? ribbonBounds.maxY + 10)
-                                    : nil
-                            )
-                            .frame(
-                                width: NotchOverlayLayout.expandedWidth,
-                                height: maximumContentHeight,
-                                alignment: .top
-                            )
-                        }
-                        .transition(.opacity)
-                    }
-                }
+                .shadow(color: showsAurora ? Color.black.opacity(0.9) : Color.clear, radius: 2, x: 0, y: 1)
 
             cueOverlay
+
+            if showsAurora && !AuroraWaveformView.isAvailable {
+                LiveWaveformView(
+                    bars: Array(repeating: max(0.08, model.voiceLevel), count: 28),
+                    isActive: displayPhase == .listening
+                )
+                .padding(.bottom, 2)
+                .frame(width: NotchOverlayLayout.expandedWidth, height: contentHeight, alignment: .bottom)
+            }
         }
         .frame(width: NotchOverlayLayout.expandedWidth, alignment: .top)
-        .coordinateSpace(name: "tidePanelContent")
-        .onPreferenceChange(OverlayBoundsKey.self) { bounds in
-            measuredBounds = bounds
-        }
         .opacity(contentVisible ? 1 : 0)
         .scaleEffect(contentVisible ? 1 : 0.96, anchor: .top)
         .allowsHitTesting(isExpanded && contentVisible)
         .transition(.identity)
-    }
-
-    private func measure(_ name: String) -> some View {
-        GeometryReader { geometry in
-            Color.clear.preference(
-                key: OverlayBoundsKey.self,
-                value: [name: geometry.frame(in: .named("tidePanelContent"))]
-            )
-        }
     }
 
     @ViewBuilder
@@ -323,24 +316,8 @@ public struct NotchOverlayView: View {
                 .padding(.top, 4)
 
             case .listening, .finalizing, .polishing:
-                HStack(spacing: 14) {
-                    if AuroraWaveformView.isAvailable {
-                        // Reserves the ribbon's original position; the aurora itself is
-                        // rendered across the entire panel behind this content.
-                        Color.clear
-                            .frame(height: NotchOverlayLayout.auroraHeight)
-                            .background(measure("ribbon"))
-                    } else {
-                        LiveWaveformView(
-                            bars: Array(repeating: max(0.08, model.voiceLevel), count: 28),
-                            isActive: displayPhase == .listening
-                        )
-                    }
-                }
-
                 if hasTranscript {
                     transcriptLine
-                        .background(measure("text"))
                 }
 
             case .downloadingModel:
@@ -540,11 +517,40 @@ private struct TranscriptPreview: View {
     }
 }
 
-private struct OverlayBoundsKey: PreferenceKey {
-    static var defaultValue: [String: CGRect] { [:] }
+/// Interpolates the shader's anchor with the same animation as the black pill.
+private struct AnchoredAurora: AnimatableModifier {
+    var bottom: CGFloat
+    var pillWidth: CGFloat
+    let textTop: CGFloat
+    var textBottom: CGFloat
+    let hasText: Bool
+    let canvas: CGSize
+    let level: CGFloat
+    let isActive: Bool
+    let spectrum: AudioSpectrum?
 
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
+        get { AnimatablePair(AnimatablePair(bottom, pillWidth), textBottom) }
+        set {
+            bottom = newValue.first.first
+            pillWidth = newValue.first.second
+            textBottom = newValue.second
+        }
+    }
+
+    func body(content: Content) -> some View {
+        let scale = max(0.2, pillWidth / NotchOverlayLayout.expandedWidth)
+        let width = NotchOverlayLayout.transcriptWidth * scale
+        AuroraWaveformView(
+            level: level,
+            isActive: isActive,
+            rendering: true,
+            spectrum: spectrum,
+            ribbon: CGRect(x: (canvas.width - width) / 2, y: bottom - 1, width: width, height: 2),
+            textTop: hasText ? textTop : nil,
+            textBottom: hasText ? textBottom : nil
+        )
+        .frame(width: canvas.width, height: canvas.height, alignment: .top)
     }
 }
 

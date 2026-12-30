@@ -3,7 +3,7 @@ import Metal
 import QuartzCore
 import SwiftUI
 
-/// Aurora voice visualizer rendered across the whole notch panel, behind its text.
+/// Aurora voice visualizer anchored to the notch panel's bottom edge, behind its text.
 ///
 /// Strands.metal.txt is compiled at runtime with \`MTLDevice.makeLibrary(source:)\`,
 /// so building Tide does not require Xcode's optional Metal toolchain.
@@ -14,6 +14,7 @@ struct AuroraWaveformView: View {
     let spectrum: AudioSpectrum?
     let ribbon: CGRect
     let textTop: CGFloat?
+    let textBottom: CGFloat?
 
     static var isAvailable: Bool { AuroraRenderer.shared != nil }
 
@@ -24,7 +25,8 @@ struct AuroraWaveformView: View {
             rendering: rendering,
             spectrum: spectrum,
             ribbon: ribbon,
-            textTop: textTop
+            textTop: textTop,
+            textBottom: textBottom
         )
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -68,6 +70,7 @@ struct AuroraMetalView: NSViewRepresentable {
     let spectrum: AudioSpectrum?
     let ribbon: CGRect
     let textTop: CGFloat?
+    let textBottom: CGFloat?
 
     func makeNSView(context: Context) -> AuroraNSView {
         let view = AuroraNSView()
@@ -84,6 +87,7 @@ struct AuroraMetalView: NSViewRepresentable {
         view.spectrum = isActive ? spectrum : nil
         view.ribbon = ribbon
         view.textTop = textTop
+        view.textBottom = textBottom
         view.setRendering(rendering)
     }
 
@@ -97,6 +101,7 @@ final class AuroraNSView: NSView {
     var spectrum: AudioSpectrum?
     var ribbon: CGRect = .zero
     var textTop: CGFloat?
+    var textBottom: CGFloat?
     private var renderingEnabled = true
     private var motionState = AuroraMotion()
     private var introStart = CACurrentMediaTime()
@@ -214,7 +219,7 @@ final class AuroraNSView: NSView {
             light: SIMD4<Float>(
                 motionState.spread,
                 motionState.brightness,
-                Float(ribbon.minY - 10),
+                Float(textBottom ?? 0),
                 textTop.map { Float($0) } ?? -1
             )
         )

@@ -616,11 +616,11 @@ final class TideTests: XCTestCase {
         }
 
         let long = String(repeating: "this is a long dictation that keeps going ", count: 40)
-        let expectedChrome = 32 * 0.34 + NotchOverlayLayout.auroraHeight + 10 + 14
+        let expectedChrome = 32 * 0.34 + NotchOverlayLayout.listeningBottomPadding
         for phase: OverlayPhase in [.listening, .finalizing, .polishing] {
             XCTAssertEqual(
                 NotchOverlayLayout.pillHeight(phase: phase, finalized: "", volatile: "", metrics: external),
-                expectedChrome + 2,
+                expectedChrome + NotchOverlayLayout.transcriptLineHeight + 2,
                 accuracy: 0.001
             )
             XCTAssertEqual(
@@ -632,7 +632,7 @@ final class TideTests: XCTestCase {
 
         let panel = NotchOverlayLayout.panelFrame(metrics: external, pillHeight: 100)
         XCTAssertEqual(panel.maxY, frame.maxY, accuracy: 0.5)
-        XCTAssertEqual(panel.height, 100 + NotchOverlayLayout.shadowMargin, accuracy: 0.5)
+        XCTAssertEqual(panel.height, 100 + NotchOverlayLayout.auroraOverflowHeight, accuracy: 0.5)
     }
 
     func testTranscriptAssemblerCombinesFinalAndVolatileCleanly() {
@@ -1000,8 +1000,10 @@ final class TideTests: XCTestCase {
         for phase: OverlayPhase in [.listening, .finalizing, .polishing] {
             let empty = NotchOverlayLayout.pillHeight(phase: phase, finalized: "", volatile: "", metrics: metrics)
             let chrome = NotchOverlayLayout.listeningChromeHeight(notchHeight: 38, hasPhysicalNotch: true)
-            XCTAssertLessThan(empty, chrome + 18)
-            XCTAssertEqual(empty, 42 + NotchOverlayLayout.auroraHeight + 26, accuracy: 0.001)
+            let oneLine = NotchOverlayLayout.pillHeight(phase: phase, finalized: "Hello", volatile: "", metrics: metrics)
+            XCTAssertEqual(empty, 42 + NotchOverlayLayout.listeningBottomPadding
+                + NotchOverlayLayout.transcriptLineHeight + 2, accuracy: 0.001)
+            XCTAssertEqual(empty, oneLine, accuracy: 0.001)
         }
     }
 
@@ -1019,7 +1021,8 @@ final class TideTests: XCTestCase {
             ]
             for phase in phases {
                 let height = NotchOverlayLayout.pillHeight(phase: phase, finalized: long, volatile: "", metrics: metrics)
-                XCTAssertGreaterThanOrEqual(frame.height, height + NotchOverlayLayout.shadowMargin)
+                XCTAssertGreaterThanOrEqual(frame.height, height + NotchOverlayLayout.auroraOverflowHeight)
+                XCTAssertGreaterThanOrEqual(NotchOverlayLayout.auroraOverflowHeight, 90)
             }
             XCTAssertGreaterThanOrEqual(frame.width, NotchOverlayLayout.expandedWidth)
         }

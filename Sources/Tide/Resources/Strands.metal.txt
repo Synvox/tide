@@ -15,7 +15,7 @@ struct AuroraUniforms {
     float4 ribbon;    // ribbon center x/y and original framing width, in top-down points
     float4 motion;    // twist, bulge height, bulge position, glint phase
     float4 shape;     // level, intro, amplitude, waviness
-    float4 light;     // spread, brightness, status row bottom, text top (negative if none)
+    float4 light;     // spread, brightness, transcript bottom, text top (negative if none)
 };
 
 constant float PI = 3.14159265;
@@ -157,26 +157,46 @@ vertex AuroraVertexOut tideAuroraVertex(uint vid [[vertex_id]]) {
 
 fragment half4 tideAurora(AuroraVertexOut in [[stage_in]], constant AuroraUniforms &U [[buffer(0)]]) {
     float2 pt = in.position.xy / max(U.canvas.z, 0.001);
-    // Same ribbon position and scale as the original visualizer, but evaluated over
-    // the entire panel. y is bottom-up to match the original shader.
+    // Anchor the ribbon to the bottom edge. y is bottom-up to match the original shader.
     float2 d = float2(pt.x - U.ribbon.x, U.ribbon.y - pt.y);
     float width = max(U.ribbon.z, 1.0);
     float level = clamp(U.shape.x, 0.0, 1.0);
     float appear = smoothstep(0.0, 0.35, U.shape.y);
-    const float2 tideFit = float2(1.15, 2.1);
-    float2 u = d * (1.56 / width) * tideFit + float2(0.0, -0.25);
-    float fp = (0.78 / width) * max(tideFit.x, tideFit.y) / max(U.canvas.z, 0.001);
+    // Lower, compact arch keeps most of the transcript above the brightest light.
+    float verticalFit = d.y >= 0.0 ? 3.05 : 2.85;
+    float2 u = float2(d.x * 1.15, d.y * verticalFit) * (1.56 / width) + float2(0.0, -0.25);
+    float fp = (0.78 / width) * verticalFit / max(U.canvas.z, 0.001);
     float halo;
     float3 L = strandsLight(u, fp, 0.0, level, U.motion.xyz, U.shape.y, U, halo);
-    // Natural horizontal falloff extends past the former visualizer strip.
-    float taperEnd = exp(-pow(abs(u.x) / 0.72, 4.0));
+
+    // Soft colored light continuing below the edge onto the desktop.
+    float spillX = u.x / 0.48;
+    float spillY = d.y < 0.0 ? -d.y / (22.0 + 18.0 * level) : d.y / 12.0;
+    float spill = exp(-spillX * spillX - spillY * spillY);
+    float3 spillColor = mix(uColors[5], uColors[2], sstep(-0.5, 0.1, u.x));
+    spillColor = mix(spillColor, uColors[6], sstep(0.15, 0.65, u.x));
+    L += spillColor * spill * (0.08 + 0.16 * level) * appear;
+
+    // Natural horizontal falloff.
+    float taperEnd = exp(-pow(abs(u.x) / 0.70, 4.0));
     L *= taperEnd * U.light.y;
     float3 col = grade(1.0 - exp(-L)) * appear;
 
-    // Softly darken the glow behind the status row and transcript for readability.
-    float below = U.light.w >= 0.0 ? smoothstep(U.light.w - 16.0, U.light.w + 4.0, pt.y) : 0.0;
-    float readability = 1.0 - 0.62 * below;
+    // Dim only the light behind the transcript, preserving the glow below it.
+    float readability = 1.0;
+    if (U.light.w >= 0.0) {
+        float afterText = smoothstep(U.light.z - 5.0, U.light.z + 10.0, pt.y);
+        readability = mix(0.30, 1.0, afterText);
+    }
     col *= readability;
+
+    // Fade all light to zero before reaching any boundary of the transparent window.
+    float2 canvas = U.canvas.xy / max(U.canvas.z, 0.001);
+    float downward = 1.0 - smoothstep(48.0, 94.0, -d.y);
+    float upward = 1.0 - smoothstep(115.0, 175.0, d.y);
+    float sides = smoothstep(0.0, 32.0, min(pt.x, canvas.x - pt.x));
+    float bottom = smoothstep(0.0, 12.0, canvas.y - pt.y);
+    col *= downward * upward * sides * bottom;
 
     float alpha = max(max(col.r, col.g), col.b);
     return half4(float4(col, alpha) * uOpacity);   // premultiplied alpha
