@@ -93,9 +93,6 @@ public enum NotchOverlayLayout {
     /// Black tint over the behind-window blur: solid at the bottom of the notch, easing to
     /// a dark smoked-glass level at the panel's bottom edge.
     public static let panelBottomOpacity: Double = 0.62
-    /// Alpha of the inner rim highlight at the bottom edge.
-    public static let rimBottomAlpha: Double = 0.6
-
     public static func panelOpacity(progress: Double) -> Double {
         let t = min(1, max(0, progress))
         let eased = t * t * (3 - 2 * t)

@@ -593,32 +593,48 @@ struct OuterNotchMask: Shape {
 }
 
 
-/// 1 pt inner rim that reads as a glass edge: white at about 0.6 alpha along the bottom
-/// edge and corners, fading to fully transparent toward the top of the widget.
+/// Inner rim highlight. Every visual parameter lives in `NotchRimStyle`, so the look can
+/// be swapped without touching the overlay layout.
 struct NotchRimHighlight: View {
     var topEarRadius: CGFloat
     var bottomCornerRadius: CGFloat
 
     var body: some View {
         GeometryReader { geo in
-            let inset: CGFloat = 1
-            let rect = CGRect(x: inset, y: inset, width: max(0, geo.size.width - inset * 2), height: max(0, geo.size.height - inset * 2))
+            let inset = NotchRimStyle.inset
+            let rect = CGRect(
+                x: inset,
+                y: inset,
+                width: max(0, geo.size.width - inset * 2),
+                height: max(0, geo.size.height - inset * 2)
+            )
             NotchPillShape(topEarRadius: topEarRadius, bottomCornerRadius: bottomCornerRadius)
                 .path(in: rect)
                 .stroke(
                     LinearGradient(
-                        stops: [
-                            .init(color: .white.opacity(0), location: 0),
-                            .init(color: .white.opacity(0), location: 0.35),
-                            .init(color: .white.opacity(0.18), location: 0.7),
-                            .init(color: .white.opacity(NotchOverlayLayout.rimBottomAlpha), location: 1)
-                        ],
+                        stops: NotchRimStyle.gradientStops,
                         startPoint: .top,
                         endPoint: .bottom
                     ),
-                    lineWidth: 1
+                    lineWidth: NotchRimStyle.lineWidth
                 )
         }
+        .blendMode(NotchRimStyle.blendMode)
         .allowsHitTesting(false)
     }
+}
+
+/// Tunables for the inner rim highlight.
+enum NotchRimStyle {
+    static let lineWidth: CGFloat = 1
+    /// Distance from the pill's edge to the stroke path.
+    static let inset: CGFloat = 1
+    static let blendMode: BlendMode = .normal
+    /// Top to bottom. Transparent near the notch, white at about 0.6 alpha along the bottom.
+    static let gradientStops: [Gradient.Stop] = [
+        .init(color: .white.opacity(0), location: 0),
+        .init(color: .white.opacity(0), location: 0.35),
+        .init(color: .white.opacity(0.18), location: 0.7),
+        .init(color: .white.opacity(0.6), location: 1)
+    ]
 }
