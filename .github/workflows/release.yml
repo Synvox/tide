@@ -1,0 +1,206 @@
+name: Release Tide
+
+# Builds, tests, signs with Developer ID, notarizes, staples, packages, and
+# publishes Tide.app as a GitHub Release from the Mac Studio self-hosted runner.
+# Modeled on Crew's Release workflow (Synvox/bots).
+#
+# Trigger by pushing a tag like v0.1.0, or run manually on main with a version.
+# Tide is public: this workflow never runs on pull_request or any other event a
+# fork can trigger, and the job only runs for this repository on a v* tag or on main.
+#
+# Signing uses the Developer ID Application identity in the runner's keychain.
+#
+# Optional repository secrets:
+#   TIDE_CODESIGN_IDENTITY          Developer ID Application identity name. When unset, the
+#                                   first Developer ID Application identity in the runner's keychain is used.
+#   TIDE_NOTARY_PROFILE             notarytool keychain profile stored on the runner.
+#   APPLE_API_KEY_P8, APPLE_API_KEY_ID, APPLE_API_ISSUER   App Store Connect API key for notarization.
+#   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_SPECIFIC_PASSWORD   Apple ID notarization credentials.
+# Unlike Crew, a release fails if it cannot be notarized.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release (e.g. 0.1.0)'
+        required: true
+        default: '0.1.0'
+        type: string
+      prerelease:
+        description: 'Mark the release as a prerelease'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-tide
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, sign, notarize, and publish Tide
+    if: >-
+      github.repository == 'Synvox/tide' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: [self-hosted, macOS, ARM64, studio, tide]
+    timeout-minutes: 120
+    env:
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require the commit to be on main
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::${GITHUB_SHA} is not on main; refusing to release it."
+            exit 1
+          fi
+
+      - name: Resolve version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            TAG="$GITHUB_REF_NAME"
+            PRERELEASE=false
+            [[ "$VERSION" == *-* ]] && PRERELEASE=true
+          else
+            VERSION="${INPUT_VERSION#v}"
+            TAG="v$VERSION"
+            PRERELEASE="${INPUT_PRERELEASE:-false}"
+          fi
+          if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+)*([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid version: $VERSION" >&2
+            exit 2
+          fi
+          {
+            echo "version=$VERSION"
+            echo "tag=$TAG"
+            echo "prerelease=$PRERELEASE"
+            echo "build_number=$GITHUB_RUN_NUMBER"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing Tide $VERSION as $TAG (prerelease=$PRERELEASE)"
+
+      - name: Run tests
+        run: ./scripts/ci.sh
+
+      - name: Prepare notarization credentials
+        env:
+          TIDE_NOTARY_PROFILE: ${{ secrets.TIDE_NOTARY_PROFILE }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$TIDE_NOTARY_PROFILE" ]]; then
+            echo "TIDE_NOTARY_PROFILE=$TIDE_NOTARY_PROFILE" >> "$GITHUB_ENV"
+            echo "Notarization: keychain profile"
+          elif [[ -n "$APPLE_API_KEY_P8" && -n "$APPLE_API_KEY_ID" && -n "$APPLE_API_ISSUER" ]]; then
+            KEY_PATH="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+            umask 077
+            printf '%s' "$APPLE_API_KEY_P8" > "$KEY_PATH"
+            {
+              echo "APPLE_API_KEY_PATH=$KEY_PATH"
+              echo "APPLE_API_KEY_ID=$APPLE_API_KEY_ID"
+              echo "APPLE_API_ISSUER=$APPLE_API_ISSUER"
+            } >> "$GITHUB_ENV"
+            echo "Notarization: App Store Connect API key"
+          elif [[ -n "$APPLE_ID" && -n "$APPLE_TEAM_ID" && -n "$APPLE_APP_SPECIFIC_PASSWORD" ]]; then
+            {
+              echo "APPLE_ID=$APPLE_ID"
+              echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"
+              echo "APPLE_APP_SPECIFIC_PASSWORD=$APPLE_APP_SPECIFIC_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "Notarization: Apple ID"
+          else
+            echo "::error::No notarization credentials configured. Add the TIDE_NOTARY_PROFILE secret (a notarytool keychain profile on the Mac Studio)."
+            exit 1
+          fi
+
+      - name: Build, sign, notarize, and package
+        env:
+          TIDE_CODESIGN_IDENTITY: ${{ secrets.TIDE_CODESIGN_IDENTITY }}
+          TIDE_VERSION: ${{ steps.version.outputs.version }}
+          TIDE_BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+          TIDE_REQUIRE_NOTARIZATION: '1'
+        run: bash scripts/release-macos.sh "$TIDE_VERSION" "$TIDE_BUILD_NUMBER"
+
+      - name: Verify signature
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          DIST=.build/release/dist
+          APP=.build/release/DerivedData/Build/Products/Release/Tide.app
+          cat "$DIST/release-status.txt"
+          grep -q '^developer_id_signed=1$' "$DIST/release-status.txt"
+          grep -q '^notarized=1$' "$DIST/release-status.txt"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv --verbose=2 "$APP" 2>&1 | grep -E '^(Authority|TeamIdentifier|Runtime)'
+          xcrun stapler validate "$APP"
+          spctl --assess --type execute --verbose=4 "$APP"
+          codesign --verify --verbose=2 "$DIST/Tide-${VERSION}-macOS-arm64.dmg"
+          xcrun stapler validate "$DIST/Tide-${VERSION}-macOS-arm64.dmg"
+          # Confirm the packaged zip contains the same signed, stapled app.
+          CHECK="$RUNNER_TEMP/tide-zip-check"
+          rm -rf "$CHECK" && mkdir -p "$CHECK"
+          ditto -x -k "$DIST/Tide-${VERSION}-macOS-arm64.zip" "$CHECK"
+          codesign --verify --deep --strict --verbose=2 "$CHECK/Tide.app"
+          xcrun stapler validate "$CHECK/Tide.app"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$CHECK/Tide.app/Contents/Info.plist"
+
+      - name: Publish GitHub Release
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          DIST=.build/release/dist
+          ASSETS=("$DIST/Tide-${VERSION}-macOS-arm64.dmg" "$DIST/Tide-${VERSION}-macOS-arm64.zip")
+          NOTES_ARGS=(--generate-notes)
+          SIGNING_NOTE="Signed with a Developer ID Application certificate and notarized by Apple."
+          printf 'Tide %s for macOS (Apple silicon).\n\n%s\n' "$VERSION" "$SIGNING_NOTE" > "$DIST/release-notes-prefix.md"
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            EXTRA=()
+            if [[ "$GITHUB_REF" != refs/tags/* ]]; then
+              EXTRA+=(--target "$GITHUB_SHA")
+            fi
+            if [[ "$PRERELEASE" == "true" ]]; then
+              EXTRA+=(--prerelease)
+            fi
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Tide $VERSION" \
+              ${NOTES_ARGS[@]+"${NOTES_ARGS[@]}"} \
+              --notes-file "$DIST/release-notes-prefix.md" \
+              ${EXTRA[@]+"${EXTRA[@]}"}
+          fi
+
+      - name: Clean up notarization key
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/AuthKey_*.p8
