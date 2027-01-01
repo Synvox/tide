@@ -391,26 +391,27 @@ func menuBarGlyph(recording: Bool, scale: Int) -> CGImage {
     let c = context(width * scale, height: height * scale)
     c.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
     c.setStrokeColor(color(0x000000))
-    c.setLineWidth(2.15)
+    // Keep 20 x 18 pt canvas; visible ribbons are about 15.6 x 13 pt.
+    c.setLineWidth(1.85)
     c.setLineCap(.round)
     c.setLineJoin(.round)
-    for base in [4.0, 9.0, 14.0] {
+    for base in [4.675, 9.0, 13.325] {
         for i in 0...100 {
             let t = Double(i) / 100
-            let x = 1.7 + 16.6 * t
-            let y = base - 1.65 * sin(2 * Double.pi * t)
+            let x = 3.125 + 13.75 * t
+            let y = base - 1.25 * sin(2 * Double.pi * t)
             let point = CGPoint(x: x, y: Double(height) - y)
             if i == 0 { c.move(to: point) } else { c.addLine(to: point) }
         }
         c.strokePath()
     }
     if recording {
-        let center = CGPoint(x: 2.8, y: Double(height) - 3.0)
+        let center = CGPoint(x: 4.1, y: Double(height) - 4.2)
         c.setBlendMode(.clear)
-        c.fillEllipse(in: CGRect(x: center.x - 4.0, y: center.y - 4.0, width: 8.0, height: 8.0))
+        c.fillEllipse(in: CGRect(x: center.x - 3.4, y: center.y - 3.4, width: 6.8, height: 6.8))
         c.setBlendMode(.normal)
         c.setFillColor(color(0x000000))
-        c.fillEllipse(in: CGRect(x: center.x - 2.5, y: center.y - 2.5, width: 5.0, height: 5.0))
+        c.fillEllipse(in: CGRect(x: center.x - 2.125, y: center.y - 2.125, width: 4.25, height: 4.25))
     }
     return c.makeImage()!
 }
