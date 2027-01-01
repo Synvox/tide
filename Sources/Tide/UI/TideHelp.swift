@@ -81,21 +81,17 @@ struct TideHelpContent: Equatable {
 struct TideHelpView: View {
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var setup: PermissionsSetupModel
-    var maxContentHeight: CGFloat = 900
 
     var body: some View {
         TideHelpBody(
             content: TideHelpContent(coordinator: coordinator),
-            maxContentHeight: maxContentHeight,
             openSetup: { coordinator.openPermissionsSetup() }
         )
     }
 }
 
-/// Fits the content when possible and scrolls only on smaller displays.
 struct TideHelpBody: View {
     let content: TideHelpContent
-    var maxContentHeight: CGFloat = 900
     let openSetup: () -> Void
     private var version: String {
         guard let value = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else {
@@ -128,13 +124,7 @@ struct TideHelpBody: View {
 
             Divider()
 
-            ViewThatFits(in: .vertical) {
-                details
-                ScrollView {
-                    details
-                }
-            }
-            .frame(maxHeight: maxContentHeight)
+            details
 
             Divider()
 
@@ -154,7 +144,7 @@ struct TideHelpBody: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 14)
         }
-        .frame(width: 580)
+        .frame(width: 610)
         .fixedSize(horizontal: false, vertical: true)
         .background(Color(nsColor: .windowBackgroundColor))
     }
@@ -207,7 +197,7 @@ struct TideHelpBody: View {
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 18)
-        .frame(width: 580, alignment: .leading)
+        .frame(width: 610, alignment: .leading)
     }
 
     private func section<Content: View>(
@@ -297,15 +287,10 @@ final class TideHelpWindowController: NSObject, NSWindowDelegate {
         if let existing = self.window {
             window = existing
         } else {
-            let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
-                ?? NSScreen.main
-            let maxHeight = max(240, (screen?.visibleFrame.height ?? 900) - 210)
             let hosting = NSHostingController(rootView: TideHelpView(
                 coordinator: coordinator,
-                setup: coordinator.permissionsSetupModel,
-                maxContentHeight: maxHeight
+                setup: coordinator.permissionsSetupModel
             ))
-            hosting.sizingOptions = [.preferredContentSize]
             window = TideHelpNSWindow(contentViewController: hosting)
             window.title = "Tide Help"
             window.identifier = TideWindowActivation.helpIdentifier
@@ -320,15 +305,8 @@ final class TideHelpWindowController: NSObject, NSWindowDelegate {
 
         TideWindowActivation.elevate()
         if isNew {
+            window.contentViewController?.view.layoutSubtreeIfNeeded()
             window.center()
-            if let screen = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }),
-               window.screen != screen {
-                let visible = screen.visibleFrame
-                window.setFrameOrigin(NSPoint(
-                    x: visible.midX - window.frame.width / 2,
-                    y: visible.midY - window.frame.height / 2
-                ))
-            }
         }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)

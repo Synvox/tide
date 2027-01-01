@@ -114,7 +114,7 @@ struct MenuBarContentView: View {
 
         Divider()
 
-        Button("Tide Help…") {
+        Button("Help") {
             DispatchQueue.main.async {
                 coordinator.openHelp()
             }
