@@ -40,17 +40,15 @@ struct MenuBarContentView: View {
     @ObservedObject var coordinator: AppCoordinator
 
     var body: some View {
-        Text("Tide — \(coordinator.statusSummary)")
-            .onAppear { coordinator.refreshSmartCorrectionAvailability() }
-            .font(.headline)
-        Text("Engine: \(coordinator.engineDisplayName)")
-            .font(.caption)
-        Text("Hold \(coordinator.selectedHotkey.shortBadge) or double-tap for hands-free")
-            .font(.caption)
-        Text(coordinator.autoPasteEnabled ? "Release to paste at your cursor" : "Release to copy, then press ⌘V to paste")
-            .font(.caption)
-
-        Divider()
+        if let problem = coordinator.menuProblem {
+            Button(problem) {
+                DispatchQueue.main.async {
+                    coordinator.openPermissionsSetup()
+                }
+            }
+            .onAppear { coordinator.refreshMenuStatus() }
+            Divider()
+        }
 
         Menu("Hotkey: \(coordinator.selectedHotkey.shortBadge)") {
             ForEach(HotkeyOption.menuOptions) { option in
@@ -65,12 +63,7 @@ struct MenuBarContentView: View {
                 }
             }
         }
-
-        if coordinator.hotkeyMonitorUnavailable {
-            Button("Hotkey Unavailable — Set Up Tide…") {
-                coordinator.openPermissionsSetup()
-            }
-        }
+        .onAppear { coordinator.refreshMenuStatus() }
 
         Divider()
 
@@ -120,6 +113,13 @@ struct MenuBarContentView: View {
         }
 
         Divider()
+
+        Button("Tide Help…") {
+            DispatchQueue.main.async {
+                coordinator.openHelp()
+            }
+        }
+        .keyboardShortcut("?", modifiers: .command)
 
         Button("Quit Tide") {
             coordinator.cancelDictation()

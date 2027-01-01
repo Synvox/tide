@@ -1165,3 +1165,56 @@ final class TideTests: XCTestCase {
     }
 
 }
+
+
+@MainActor
+extension TideTests {
+    func testHelpReflectsLiveCoordinatorSettings() {
+        let standard = UserDefaults.standard
+        let keys = [HotkeyPreferences.key, HotkeyPreferences.explicitKey]
+        let saved = keys.map { standard.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, saved) {
+                if let value {
+                    standard.set(value, forKey: key)
+                } else {
+                    standard.removeObject(forKey: key)
+                }
+            }
+        }
+
+        let permissions = FakePermissions()
+        let coordinator = AppCoordinator(
+            speechEngine: FakeSpeechEngine(),
+            permissionProvider: permissions,
+            textInserter: FakeTextInserter(),
+            startHotkeyMonitor: false,
+            defaults: makeTestDefaults()
+        )
+        coordinator.selectedHotkey = .optionSpace
+        coordinator.autoPasteEnabled = false
+        coordinator.smartCorrectionsEnabled = false
+
+        var help = TideHelpContent(coordinator: coordinator)
+        XCTAssertTrue(help.hold.contains("Option + Space"))
+        XCTAssertEqual(help.deliveryTitle, "Your text — Copied")
+        XCTAssertEqual(help.smartTitle, "Smart corrections — Off")
+        XCTAssertEqual(help.engine, "Fake Speech Engine")
+
+        coordinator.selectedHotkey = .rightCommand
+        coordinator.autoPasteEnabled = true
+        coordinator.smartCorrectionsEnabled = true
+        help = TideHelpContent(coordinator: coordinator)
+        XCTAssertTrue(help.hold.contains("Right Command (⌘)"))
+        XCTAssertTrue(help.handsFree.contains("Right Command"))
+        XCTAssertEqual(help.deliveryTitle, "Your text — Auto-paste on")
+        XCTAssertNotEqual(help.smartTitle, "Smart corrections — Off")
+
+        permissions.snapshot = PermissionSnapshot(
+            microphoneGranted: true, speechGranted: true, accessibilityGranted: false
+        )
+        coordinator.refreshPermissionStatus()
+        help = TideHelpContent(coordinator: coordinator)
+        XCTAssertTrue(help.delivery.contains("Accessibility"))
+    }
+}

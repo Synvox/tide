@@ -1,4 +1,6 @@
 import AppKit
+import Combine
+import CoreAudio
 import Foundation
 import SwiftUI
 import OSLog
@@ -77,6 +79,12 @@ public final class AppCoordinator: ObservableObject {
     private var demoSequenceTask: Task<Void, Never>?
     private var demoTick: Double = 0
     private var terminateObserver: NSObjectProtocol?
+    private var menuTrackingObserver: NSObjectProtocol?
+    private var helpWindowController: TideHelpWindowController?
+    private var setupChanges: AnyCancellable?
+    private var audioListener: MicrophoneDeviceMonitor?
+    @Published private var microphoneDeviceMissing = false
+    @Published private var microphoneFailure = false
     @Published public private(set) var hotkeyMonitorUnavailable = false
     private var automaticallyPresentsSetup = false
 
@@ -174,6 +182,27 @@ public final class AppCoordinator: ObservableObject {
             )
         }
 
+        if !isRunningTests {
+            menuTrackingObserver = NotificationCenter.default.addObserver(
+                forName: NSMenu.didBeginTrackingNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.refreshMenuStatus()
+                }
+            }
+            refreshMicrophoneAvailability()
+            audioListener = MicrophoneDeviceMonitor { [weak self] in
+                self?.refreshMicrophoneAvailability()
+            }
+        }
+        setupChanges = setupModel.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.objectWillChange.send()
+            }
+        }
+
         terminateObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
             object: nil,
@@ -205,6 +234,49 @@ public final class AppCoordinator: ObservableObject {
 
     public func openPermissionsSetup() {
         permissionsSetupModel.present()
+    }
+
+    func openHelp() {
+        if helpWindowController == nil {
+            helpWindowController = TideHelpWindowController(coordinator: self)
+        }
+        helpWindowController?.show()
+    }
+
+    var menuProblem: String? {
+        TideMenuProblem.title(
+            permissions: permissionsSetupModel.snapshot,
+            hotkey: selectedHotkey,
+            autoPasteEnabled: autoPasteEnabled,
+            hotkeyUnavailable: hotkeyMonitorUnavailable,
+            microphoneMissing: microphoneDeviceMissing || microphoneFailure,
+            hasError: statusSummary == "Error"
+        )
+    }
+
+    func refreshMenuStatus() {
+        refreshPermissionStatus()
+        refreshSmartCorrectionAvailability()
+        refreshMicrophoneAvailability()
+    }
+
+    private func refreshMicrophoneAvailability() {
+        guard NSClassFromString("XCTestCase") == nil else { return }
+        let available: Bool
+        if let device = AudioInputValidator.defaultInputDevice() {
+            available = AudioInputValidator.hasInputStreams(device)
+        } else {
+            available = false
+        }
+        if microphoneDeviceMissing != !available {
+            microphoneDeviceMissing = !available
+        }
+    }
+
+    private func recordDictationError(_ error: Error) {
+        if case SpeechEngineError.microphoneUnavailable = error {
+            microphoneFailure = true
+        }
     }
 
     private var presentedHotkeyFailure = false
@@ -383,6 +455,9 @@ public final class AppCoordinator: ObservableObject {
             stopDemoPreview()
         }
         dismissTask?.cancel()
+        if microphoneFailure {
+            microphoneFailure = false
+        }
 
         let sessionID = UUID()
         sessionState = .starting(sessionID)
@@ -600,6 +675,7 @@ public final class AppCoordinator: ObservableObject {
                 panelController.model.isHandsFree = false
                 hotkeyMonitor.resetState()
                 statusSummary = "Error"
+                recordDictationError(error)
                 panelController.model.phase = .error(error.localizedDescription)
                 panelController.model.stopLevelDisplay()
                 scheduleAutoDismiss(after: 3.5)
@@ -664,6 +740,9 @@ public final class AppCoordinator: ObservableObject {
             }
         } catch {
             await speechEngine.cancel()
+            if case .stopping(sessionID) = sessionState {
+                recordDictationError(error)
+            }
             finishStoppingSession(
                 sessionID: sessionID,
                 nextPhase: .error(error.localizedDescription),
@@ -772,6 +851,9 @@ public final class AppCoordinator: ObservableObject {
         activeSessionTask?.cancel()
         if let terminateObserver {
             NotificationCenter.default.removeObserver(terminateObserver)
+        }
+        if let menuTrackingObserver {
+            NotificationCenter.default.removeObserver(menuTrackingObserver)
         }
     }
 }

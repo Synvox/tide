@@ -59,3 +59,42 @@ enum AudioInputValidator {
         }
     }
 }
+
+/// Watches input-device changes without opening the microphone.
+final class MicrophoneDeviceMonitor {
+    private let listener: AudioObjectPropertyListenerBlock
+    private static let selectors = [
+        kAudioHardwarePropertyDefaultInputDevice,
+        kAudioHardwarePropertyDevices
+    ]
+
+    @MainActor
+    init(onChange: @escaping @MainActor () -> Void) {
+        listener = { _, _ in
+            Task { @MainActor in onChange() }
+        }
+        for selector in Self.selectors {
+            var address = AudioObjectPropertyAddress(
+                mSelector: selector,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectAddPropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject), &address, DispatchQueue.main, listener
+            )
+        }
+    }
+
+    deinit {
+        for selector in Self.selectors {
+            var address = AudioObjectPropertyAddress(
+                mSelector: selector,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectRemovePropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject), &address, DispatchQueue.main, listener
+            )
+        }
+    }
+}

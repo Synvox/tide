@@ -8,7 +8,6 @@ public final class PermissionsSetupWindowController: NSObject, NSWindowDelegate 
     private var ownedWindow: NSWindow?
     private var pollTimer: Timer?
     private var didBecomeActiveObserver: NSObjectProtocol?
-    private var didElevateActivationPolicy: Bool = false
 
     public init(model: PermissionsSetupModel) {
         self.model = model
@@ -24,10 +23,7 @@ public final class PermissionsSetupWindowController: NSObject, NSWindowDelegate 
 
     public func showWindow() {
         let window = ensureWindow()
-        if NSApp.activationPolicy() != .regular {
-            NSApp.setActivationPolicy(.regular)
-            didElevateActivationPolicy = true
-        }
+        TideWindowActivation.elevate()
         if !window.isVisible {
             window.center()
         }
@@ -54,6 +50,7 @@ public final class PermissionsSetupWindowController: NSObject, NSWindowDelegate 
         let hostingController = NSHostingController(rootView: contentView)
         let window = NSWindow(contentViewController: hostingController)
         window.title = "Set up Tide"
+        window.identifier = TideWindowActivation.setupIdentifier
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.isMovableByWindowBackground = true
@@ -98,10 +95,7 @@ public final class PermissionsSetupWindowController: NSObject, NSWindowDelegate 
     }
 
     private func restoreActivationPolicyIfNeeded() {
-        if didElevateActivationPolicy {
-            didElevateActivationPolicy = false
-            NSApp.setActivationPolicy(.accessory)
-        }
+        TideWindowActivation.restore(excluding: ownedWindow)
     }
 
     // MARK: - NSWindowDelegate
