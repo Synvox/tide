@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds, signs with Developer ID, notarizes, staples, and packages Tide.app for distribution.
-# Modeled on Crew's Scripts/release-macos.sh (Synvox/bots).
+# Modeled on Crew's Scripts/release-macos.sh (sailsapp/bots).
 #
 # Usage: scripts/release-macos.sh <version> [build-number]
 #   version       Marketing version, e.g. 0.1.0 or v0.1.0.

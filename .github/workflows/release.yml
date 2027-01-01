@@ -2,7 +2,7 @@ name: Release Tide
 
 # Builds, tests, signs with Developer ID, notarizes, staples, packages, and
 # publishes Tide.app as a GitHub Release from the Mac Studio self-hosted runner.
-# Modeled on Crew's Release workflow (Synvox/bots).
+# Modeled on Crew's Release workflow (sailsapp/bots).
 #
 # Trigger by pushing a tag like v0.1.0, or run manually on main with a version.
 # Tide is public: this workflow never runs on pull_request or any other event a
@@ -46,7 +46,7 @@ jobs:
   release:
     name: Build, sign, notarize, and publish Tide
     if: >-
-      github.repository == 'Synvox/tide' &&
+      github.repository == 'sailsapp/tide' &&
       ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: [self-hosted, macOS, ARM64, studio, tide]

@@ -69,7 +69,7 @@ The microphone is off unless you are dictating. It turns on only while the notch
 ## Build
 
 ```sh
-git clone https://github.com/Synvox/tide.git
+git clone https://github.com/sailsapp/tide.git
 cd tide
 ./scripts/build_and_test.sh
 ```
