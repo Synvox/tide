@@ -5,6 +5,8 @@ DerivedData/
 *.zip
 *.png
 !/docs/images/tide.png
+!/docs/images/tide-icon.png
+!/Sources/Tide/Assets.xcassets/AppIcon.appiconset/*.png
 *.p12
 *.cer
 *.mobileprovision

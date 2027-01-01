@@ -1,4 +1,4 @@
-# Tide
+<h1><img src="docs/images/tide-icon.png" width="56" height="56" alt="Tide app icon" align="center"> Tide</h1>
 
 Tide is a native Swift menu bar app for macOS that turns your voice into text. Hold a key, speak, and when you let go the transcript is copied to the clipboard, ready to paste with ⌘V. While you talk, a black panel grows out of the notch and fades into blurred smoked glass, showing a live aurora visualizer behind it and several lines of the words as they are recognized.
 

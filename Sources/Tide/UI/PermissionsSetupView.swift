@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 public struct PermissionsSetupView: View {
@@ -49,23 +50,14 @@ public struct PermissionsSetupView: View {
 
     private var header: some View {
         HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color.accentColor.opacity(0.95),
-                                Color.accentColor.opacity(0.68)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                Image(systemName: "waveform")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
-            .frame(width: 44, height: 44)
+            Image(nsImage: NSApplication.shared.applicationIconImage)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .accessibilityHidden(true)
+                // The macOS icon includes transparent margins around its tile.
+                .frame(width: 54, height: 54)
+                .padding(-5)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("Set up Tide")
