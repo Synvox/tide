@@ -12,4 +12,24 @@ final class AppIconTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(image.width, 512)
         XCTAssertNotNil(bundle.url(forResource: "AppIcon", withExtension: "icns"))
     }
+
+    @MainActor
+    func testMenuBarIconsAreTemplateImagesWithAccessibilityDescription() {
+        for recording in [false, true] {
+            let name = recording ? "MenuBarIconRecording" : "MenuBarIcon"
+            guard let asset = Bundle.main.image(forResource: NSImage.Name(name)) else {
+                XCTFail("Missing \(name)")
+                continue
+            }
+            XCTAssertEqual(asset.size.width, 20)
+            XCTAssertEqual(asset.size.height, 18)
+            let image = TideMenuBarIcon.image(recording: recording)
+            XCTAssertTrue(image.isTemplate)
+            XCTAssertEqual(image.accessibilityDescription, "Tide")
+        }
+        XCTAssertNotEqual(
+            TideMenuBarIcon.image(recording: false).tiffRepresentation,
+            TideMenuBarIcon.image(recording: true).tiffRepresentation
+        )
+    }
 }

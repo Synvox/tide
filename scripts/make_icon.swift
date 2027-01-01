@@ -1,4 +1,4 @@
-// Generates Tide's macOS app icon from the app's own Strands shader.
+// Generates Tide's macOS app icon and menu bar glyphs from the app's own Strands shader.
 // Usage: swift scripts/make_icon.swift [--concepts /path/to/output] [--ship a|b|c]
 // The default writes every macOS size into Sources/Tide/Assets.xcassets.
 
@@ -50,7 +50,7 @@ func argument(_ name: String) -> String? {
     guard let i = CommandLine.arguments.firstIndex(of: name), i + 1 < CommandLine.arguments.count else { return nil }
     return CommandLine.arguments[i + 1]
 }
-let shipped = argument("--ship") ?? "c"
+let shipped = argument("--ship") ?? "b"
 guard ["a", "b", "c"].contains(shipped) else { fatalError("--ship must be a, b, or c") }
 
 let cs = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -386,6 +386,35 @@ func label(_ c: CGContext, _ text: String, _ x: CGFloat, _ y: CGFloat, _ foregro
     NSGraphicsContext.restoreGraphicsState()
 }
 
+func menuBarGlyph(recording: Bool, scale: Int) -> CGImage {
+    let width = 20, height = 18
+    let c = context(width * scale, height: height * scale)
+    c.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+    c.setStrokeColor(color(0x000000))
+    c.setLineWidth(2.15)
+    c.setLineCap(.round)
+    c.setLineJoin(.round)
+    for base in [4.0, 9.0, 14.0] {
+        for i in 0...100 {
+            let t = Double(i) / 100
+            let x = 1.7 + 16.6 * t
+            let y = base - 1.65 * sin(2 * Double.pi * t)
+            let point = CGPoint(x: x, y: Double(height) - y)
+            if i == 0 { c.move(to: point) } else { c.addLine(to: point) }
+        }
+        c.strokePath()
+    }
+    if recording {
+        let center = CGPoint(x: 2.8, y: Double(height) - 3.0)
+        c.setBlendMode(.clear)
+        c.fillEllipse(in: CGRect(x: center.x - 4.0, y: center.y - 4.0, width: 8.0, height: 8.0))
+        c.setBlendMode(.normal)
+        c.setFillColor(color(0x000000))
+        c.fillEllipse(in: CGRect(x: center.x - 2.5, y: center.y - 2.5, width: 5.0, height: 5.0))
+    }
+    return c.makeImage()!
+}
+
 let chosen = renderConcept(shipped)
 
 if !CommandLine.arguments.contains("--concepts-only") {
@@ -403,6 +432,20 @@ if !CommandLine.arguments.contains("--concepts-only") {
     }
     try json(["images": entries, "info": ["author": "xcode", "version": 1]], appIcon.appendingPathComponent("Contents.json"))
     try save(resized(chosen, 256), root.appendingPathComponent("docs/images/tide-icon.png"))
+    for (name, recording) in [("MenuBarIcon", false), ("MenuBarIconRecording", true)] {
+        let set = catalog.appendingPathComponent(name + ".imageset")
+        var menuEntries: [[String: String]] = []
+        for scale in [1, 2] {
+            let filename = name + (scale == 2 ? "@2x" : "") + ".png"
+            try save(menuBarGlyph(recording: recording, scale: scale), set.appendingPathComponent(filename))
+            menuEntries.append(["idiom": "mac", "scale": "\(scale)x", "filename": filename])
+        }
+        try json([
+            "images": menuEntries,
+            "info": ["author": "xcode", "version": 1],
+            "properties": ["template-rendering-intent": "template"]
+        ], set.appendingPathComponent("Contents.json"))
+    }
     print("Wrote Tide app icon (concept \(shipped))")
 }
 

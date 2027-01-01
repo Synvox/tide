@@ -7,6 +7,8 @@ DerivedData/
 !/docs/images/tide.png
 !/docs/images/tide-icon.png
 !/Sources/Tide/Assets.xcassets/AppIcon.appiconset/*.png
+!/Sources/Tide/Assets.xcassets/MenuBarIcon.imageset/*.png
+!/Sources/Tide/Assets.xcassets/MenuBarIconRecording.imageset/*.png
 *.p12
 *.cer
 *.mobileprovision

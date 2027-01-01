@@ -9,10 +9,30 @@ struct TideApp: App {
         MenuBarExtra {
             MenuBarContentView(coordinator: coordinator)
         } label: {
-            Image(systemName: coordinator.isRecording ? "waveform.circle.fill" : "waveform")
-                .symbolRenderingMode(.hierarchical)
+            Image(nsImage: TideMenuBarIcon.image(recording: coordinator.isRecording))
+                .renderingMode(.template)
+                .accessibilityLabel("Tide")
         }
         .menuBarExtraStyle(.menu)
+    }
+}
+
+@MainActor
+enum TideMenuBarIcon {
+    private static let idle = load("MenuBarIcon")
+    private static let recording = load("MenuBarIconRecording")
+
+    static func image(recording isRecording: Bool) -> NSImage {
+        isRecording ? recording : idle
+    }
+
+    private static func load(_ name: String) -> NSImage {
+        let image = (NSImage(named: NSImage.Name(name))?.copy() as? NSImage)
+            ?? NSImage(size: NSSize(width: 20, height: 18))
+        image.size = NSSize(width: 20, height: 18)
+        image.isTemplate = true
+        image.accessibilityDescription = "Tide"
+        return image
     }
 }
 
